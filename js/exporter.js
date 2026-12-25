@@ -727,12 +727,14 @@ const Exporter = {
       // The sound is encoded before the picture, so a problem shows up straight away (and is reported)
       // instead of after minutes of video, and the encoder is fresh instead of idle for the whole export.
       this.audioNote = '';
-      const src = this._sound(timeInfo, Player.buffer);
-      const audioCfg = await this.pickAudioConfig(src.sr, src.channels);
-      // no AAC encoder here (Linux, Firefox, older iPhones): the recorder can still put the sound in
-      if (!audioCfg) throw fallback('This device has no AAC sound encoder');
-      status('Preparing the sound');
-      if (!(await this._encodeAudioTrack(mp4, src, audioCfg, (f) => onProgress(f * 5)))) throw fallback(this.audioNote);
+      if (Player.buffer) { // without a song the video simply has no sound
+        const src = this._sound(timeInfo, Player.buffer);
+        const audioCfg = await this.pickAudioConfig(src.sr, src.channels);
+        // no AAC encoder here (Linux, Firefox, older iPhones): the recorder can still put the sound in
+        if (!audioCfg) throw fallback('This device has no AAC sound encoder');
+        status('Preparing the sound');
+        if (!(await this._encodeAudioTrack(mp4, src, audioCfg, (f) => onProgress(f * 5)))) throw fallback(this.audioNote);
+      }
 
       const label = 'Drawing your video';
       status(label);
@@ -800,6 +802,7 @@ const Exporter = {
           let waited = 0;
           while (ctx.isContextLost() && !this.cancelled) { await this._sleep(250); waited += 250; if (waited > 600000) throw new Error('The drawing surface was lost.'); }
           lastOutputAt = performance.now();
+          Back.refresh();
         }
 
         const t = timeInfo.start + Math.max(i, 0) / fps;
@@ -893,51 +896,52 @@ const Exporter = {
       const ctx = canvas.getContext('2d', { alpha: false });
       if (!canvas.captureStream || typeof MediaRecorder === 'undefined') { reject(new Error('This browser cannot make videos. Try Chrome.')); return; }
       const stream = canvas.captureStream(fps);
-      const actx = new (window.AudioContext || window.webkitAudioContext)(), node = actx.createBufferSource(), dest = actx.createMediaStreamDestination();
-      node.buffer = Player.buffer;
-      node.connect(dest);
-      dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
-      const type = this.getSupportedMimeType(), chunks = [];
+      const song = Player.buffer, actx = song && new (window.AudioContext || window.webkitAudioContext)(), node = song && actx.createBufferSource();
+      if (song) {
+        const dest = actx.createMediaStreamDestination();
+        node.buffer = song;
+        node.connect(dest);
+        dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
+      }
+      const quit = () => { if (actx) actx.close(); }, now = () => (actx ? actx.currentTime : performance.now() / 1000);
+      const type = this.getSupportedMimeType(!!song), chunks = [];
       let rec, stopped = false;
-      try { rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: dims.bitrate }); } catch (e) { actx.close(); reject(new Error('This browser cannot record the video. Try Chrome.')); return; }
+      try { rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: dims.bitrate }); } catch (e) { quit(); reject(new Error('This browser cannot record the video. Try Chrome.')); return; }
       const stop = () => { if (stopped) return; stopped = true; try { rec.stop(); } catch (e) { reject(e); return; } setTimeout(() => reject(new Error('The browser did not finish the video. Try Chrome.')), 30000); }; // no effect once the video is there
       rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
       rec.onerror = (e) => reject(e.error || new Error('The recording stopped.'));
       rec.onstop = async () => {
-        actx.close();
+        quit();
         if (this.cancelled) { reject(new Error('__cancelled__')); return; }
         const plain = type.split(';')[0], blob = new Blob(chunks, { type: plain });
         resolve(plain.includes('webm') ? await this.patchWebmDuration(blob, seconds * 1000) : blob);
       };
       const begin = () => {
         rec.start(1000);
-        node.start(0, from, seconds);
-        const t0 = actx.currentTime;
+        if (node) node.start(0, from, seconds);
+        const t0 = now();
         const step = () => {
           if (stopped) return;
           if (this.cancelled) { stop(); return; }
           try {
-            const t = actx.currentTime - t0;
+            const t = now() - t0;
             render(ctx, dims.width, dims.height, from + Math.min(t, seconds));
             progress(Math.min(99, (t / seconds) * 100));
             if (t >= seconds) { stop(); return; }
-          } catch (e) { stopped = true; try { rec.onstop = null; rec.stop(); } catch (err) {} actx.close(); reject(e); return; }
+          } catch (e) { stopped = true; try { rec.onstop = null; rec.stop(); } catch (err) {} quit(); reject(e); return; }
           if (document.hidden) BgKeeper.sleep(1000 / fps).then(step); // animation frames stop while the page is hidden
           else requestAnimationFrame(step);
         };
         step();
       };
-      Promise.resolve(actx.resume()).then(begin, begin);
+      Promise.resolve(actx && actx.resume()).then(begin, begin);
     });
   },
 
   // Get mobile editor-friendly MIME type (Prefers MP4 for Alight Motion / VN Editor)
-  getSupportedMimeType() {
+  getSupportedMimeType(withAudio) {
     const types = [
-      'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-      'video/mp4;codecs=avc1,mp4a.40.2',
-      'video/webm;codecs=h264,opus',
-      'video/webm;codecs=vp8,opus',
+      ...(withAudio ? ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/webm;codecs=h264,opus', 'video/webm;codecs=vp8,opus'] : []),
       'video/mp4;codecs=avc1.42E01E',
       'video/mp4;codecs=h264',
       'video/mp4',

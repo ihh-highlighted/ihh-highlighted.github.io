@@ -119,6 +119,7 @@ const Store = (() => {
       lyrics, settings, highlights, points, cues, cuts: cuts.length ? cuts : null,
       trimStart: num(p.trimStart, 0, 36000, 0),
       trimEnd: num(p.trimEnd, 0, 36000, 0),
+      videoLen: num(p.videoLen, 1, 3600, null), // the length that was chosen while there is no song, else null
       createdAt: p.createdAt || now,
       updatedAt: p.updatedAt || now,
     };
@@ -245,7 +246,7 @@ const Store = (() => {
       slides: p.cuts ? { cuts: p.cuts.map(line).filter(Boolean).map((l) => ({ i: l.n, text: l.text })) } : null,
       wordTimings: (s.motion === "scroll" ? [] : p.cues).reduce((o, c) => Object.assign(o, { [c.at]: c.time }), {}),
       own: s, points: p.points, cues: p.cues, cuts: p.cuts, photo: pic ? dataUrl("image/jpeg", await base64(pic)) : "",
-      trimStart: p.trimStart, trimEnd: p.trimEnd, createdAt: p.createdAt, updatedAt: p.updatedAt,
+      trimStart: p.trimStart, trimEnd: p.trimEnd, videoLen: p.videoLen, createdAt: p.createdAt, updatedAt: p.updatedAt,
     };
   }
   // ext: "json", or "txt" for the share menu of a phone (browsers refuse to share .json files; the content is the same)
@@ -291,7 +292,7 @@ const Store = (() => {
         const L = Stage.measure(p), shift = Stage.outsideShift(L);
         p.points = raw.keyframes.filter((k) => k && isFinite(k.time) && isFinite(k.scrollY)).map((k) => Object.assign({ time: Math.max(0, +k.time), size: 1 }, Stage.placeOf(k.scrollY - shift, L))).sort((a, b) => a.time - b.time);
       }
-      const pic = /^data:image\/(jpeg|png|webp);base64,/.exec(raw.photo || (raw.settings && !raw.settings.bg && raw.settings.bgImage) || "");
+      const pic = /^data:image\/(jpeg|png|webp);base64,/.exec(raw.photo || (raw.settings && (!raw.settings.bg || raw.settings.bg.type === "photo") && raw.settings.bgImage) || "");
       if (!put(p)) throw new Error("full");
       n++;
       const s = songs[raw.id];

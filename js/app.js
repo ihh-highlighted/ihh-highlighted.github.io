@@ -57,7 +57,11 @@
     if (!ok) { dirty = true; toast("The storage of this browser is full. Delete an old project, then change something here to save again."); }
   }
   window.addEventListener("pagehide", flush);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) return;
+    flush();
+    if (Player.silent) Player.pause(); // nothing to hear, so it does not run on unseen
+  });
 
   // ================= main screen =================
   const ago = (iso) => {
@@ -73,7 +77,7 @@
     const all = Store.all(), box = $("projects");
     $("list-title").textContent = all.length ? "Your projects" : "How it works";
     if (!all.length) {
-      box.innerHTML = '<ol class="how"><li><b>Lyrics</b>Paste the lyrics and add your song.</li><li><b>Highlight</b>Tap or drag over the words that rhyme.</li><li><b>Timing</b>Set when each highlight shows up.</li><li><b>Export</b>Save the video and post it.</li></ol>';
+      box.innerHTML = '<ol class="how"><li><b>Lyrics</b>Paste the lyrics. Add your song too, if you like.</li><li><b>Highlight</b>Tap or drag over the words that rhyme.</li><li><b>Timing</b>Set when each highlight shows up.</li><li><b>Export</b>Save the video and post it.</li></ol>';
       return;
     }
     box.innerHTML = all.map((p) => {
@@ -172,7 +176,8 @@
     Player.unload();
     setTab("lyrics");
     try { history.pushState({ ed: 1 }, ""); } catch (e) { /* the back key then leaves the app */ }
-    Store.song(p.id).then((f) => { if (f && P === p) return loadSong(f, false); }).catch((e) => console.warn("The song could not be read:", e));
+    $("nosong").textContent = "Opening the project";
+    Store.song(p.id).catch((e) => console.warn("The song could not be read:", e)).then((f) => { if (P === p && !Player.ready) return f ? loadSong(f, false) : goSilent(); });
     if (p.settings.bg.type === "photo") Store.photo(p.id).then((f) => f && showPhoto(p, f)).catch((e) => console.warn("The photo could not be read:", e));
   }
   function closeProject() {
@@ -218,14 +223,13 @@
 
   // ================= song and player =================
   async function loadSong(file, fresh) {
-    const mine = P, label = (t) => ($("add-song").lastChild.textContent = t);
-    $("add-song").disabled = true;
-    label("Opening the song");
+    const mine = P;
+    $("nosong").textContent = "Opening the song";
     try {
       const ok = await Player.load(file, fresh ? 0 : P.trimStart, fresh ? 0 : P.trimEnd);
       if (!ok || P !== mine) return;
       if (fresh) {
-        P.trimStart = Player.from; P.trimEnd = Player.to;
+        P.trimStart = Player.from; P.trimEnd = Player.to; P.videoLen = null;
         save();
         toast("Song added");
         Store.keepSong(P.id, file).catch(() => toast("There was no room to keep the song. You will have to add it again next time."));
@@ -233,17 +237,47 @@
       loose();
     } catch (e) {
       console.warn(e);
-      if (P === mine) toast("This browser could not open that file as a song. Try an MP3, M4A or WAV file.");
+      if (P !== mine) return;
+      toast("This browser could not open that file as a song. Try an MP3, M4A or WAV file.");
+      const old = fresh && (await Store.song(mine.id).catch(() => null)); // the song from before is still there
+      if (P !== mine) return;
+      if (old) await loadSong(old, false); else goSilent();
     } finally {
-      $("add-song").disabled = false;
-      label("Add your song");
       if (P) redraw();
     }
   }
+  // No song: the video gets a length of its own, and everything else works as usual. A project whose song is missing here
+  // (videoLen is null, but a part was chosen) keeps that part, so its times still fit.
+  const lastTime = (p) => Math.max(0, ...p.highlights.filter(Stage.timed).map((h) => h.startTime + (h.animDuration || 0)), ...p.points.map((k) => k.time), ...p.cues.map((c) => c.time));
+  function goSilent() {
+    if (P.videoLen || P.trimEnd <= P.trimStart) {
+      P.videoLen = P.videoLen || Math.min(3600, Math.max(30, Math.ceil(lastTime(P) - P.trimStart) + 2));
+      P.trimEnd = P.trimStart + P.videoLen;
+    }
+    Player.silence(P.trimStart, P.trimEnd);
+    redraw();
+  }
+  function setLength(v) {
+    P.videoLen = Math.round(Math.min(3600, Math.max(1, v)) * 100) / 100;
+    P.trimEnd = P.trimStart + P.videoLen;
+    Player.silence(P.trimStart, P.trimEnd);
+    loose();
+    save();
+    redraw();
+  }
+  $("t-length").addEventListener("input", () => setLength(+$("t-length").value));
+  qa("[data-len]").forEach((b) => b.addEventListener("click", () => setLength(Player.length + +b.dataset.len)));
+  $("in-length").addEventListener("change", () => {
+    const v = parse($("in-length").value) - Player.from;
+    if (v > 0) return setLength(v);
+    toast("Write the length like 1:30");
+    $("in-length").value = clockText(Player.length);
+  });
+  $("in-length").addEventListener("keydown", (e) => { if (e.key === "Enter") $("in-length").blur(); });
   // The normal picker only asks for audio, so the phone shows its music. Some file apps hide songs there: then all files.
   const pickSong = () => $("song-in").click();
-  ["add-song", "change-song"].forEach((id) => $(id).addEventListener("click", pickSong));
-  document.addEventListener("click", (e) => { if (e.target.closest("[data-any]")) $("song-any").click(); });
+  $("change-song").addEventListener("click", pickSong);
+  document.addEventListener("click", (e) => { if (e.target.closest("[data-song]")) pickSong(); else if (e.target.closest("[data-any]")) $("song-any").click(); });
   ["song-in", "song-any"].forEach((id) => $(id).addEventListener("change", () => {
     const f = $(id).files[0];
     $(id).value = "";
@@ -251,15 +285,22 @@
   }));
 
   function playerUI() {
-    const on = Player.ready;
+    const on = Player.ready, silent = Player.silent;
     $("nosong").hidden = on;
     $("controls").hidden = !on;
-    $("trim-body").hidden = !on;
-    $("trim-empty").hidden = on;
+    $("add-line").hidden = !silent || tab !== "lyrics";
+    $("trim-body").hidden = !on || silent;
+    $("trim-silent").hidden = !silent;
+    $("change-song").setAttribute("aria-label", silent ? "Add a song" : "Change the song");
     $("play").innerHTML = Player.playing ? ICON.pause : ICON.play;
     $("play").setAttribute("aria-label", Player.playing ? "Pause" : "Play");
-    if (on) {
-      $("len").textContent = fmt(Player.to, 0);
+    if (on) $("len").textContent = fmt(Player.to, 0);
+    if (silent) {
+      const n = Player.length;
+      $("t-length").max = Math.max(300, Math.ceil(n)); $("t-length").value = n;
+      $("v-length").textContent = clockText(n, n % 1 ? 2 : 0);
+      if (document.activeElement !== $("in-length")) $("in-length").value = clockText(n, n % 1 ? 2 : 0);
+    } else if (on) {
       $("song-name").textContent = Player.file.name;
       [["t-from", Player.from], ["t-to", Player.to]].forEach(([id, v]) => { $(id).max = Player.duration; $(id).value = v; });
       $("v-from").textContent = clockText(Player.from);
@@ -343,6 +384,21 @@
     playerUI();
     paint();
   }
+  // A phone may throw away what is drawn on a canvas while the page is in the background. So everything is drawn again on
+  // the way back: at once, and a few more times, because the graphics can take a moment to come back too.
+  let woke = [];
+  function wake(all) {
+    if (document.hidden) return;
+    woke.forEach(clearTimeout);
+    const again = () => { Back.refresh(); if (P) paint(); };
+    again();
+    woke = [120, 500, 1500].map((ms) => setTimeout(again, ms));
+    if (all) woke.push(setTimeout(() => { samples(); mineSig = null; seen = 0; if (P) fillStyle(); }, 520)); // the small pictures in Style
+  }
+  document.addEventListener("visibilitychange", () => wake(true));
+  window.addEventListener("pageshow", (e) => { if (e.persisted) wake(true); });
+  window.addEventListener("focus", () => wake(false));
+  cv.addEventListener("contextrestored", () => wake(true));
 
   // ---- full screen: tap to play or pause ----
   const isFull = () => (document.fullscreenElement || document.webkitFullscreenElement) === $("stage");
@@ -717,11 +773,11 @@
   function timingUI() {
     const l = order(), done = l.filter(Stage.timed).length, wipe = P.settings.wipe;
     qa("#anim [data-v]").forEach((b) => b.classList.toggle("on", (b.dataset.v === "wipe") === wipe));
-    const why = !l.length ? "Highlight some words first. Then set here when each one shows up." : !Player.ready ? "Add your song first. Then set here when each highlight shows up." : "";
+    const why = !l.length ? "Highlight some words first. Then set here when each one shows up." : !Player.ready ? "The song is being opened." : "";
     $("t-empty").hidden = !why;
-    $("t-empty").innerHTML = why && `<p>${why}</p><button type="button" class="btn main" id="t-go">${l.length ? "Add your song" : "Go to Highlight"}</button>`;
+    $("t-empty").innerHTML = why && `<p>${why}</p>` + (l.length ? "" : '<button type="button" class="btn main" id="t-go">Go to Highlight</button>');
     $("t-body").hidden = !!why;
-    if (why) { $("t-go").addEventListener("click", () => (l.length ? pickSong() : setTab("highlight"))); return; }
+    if (why) { if (!l.length) $("t-go").addEventListener("click", () => setTab("highlight")); return; }
     $("t-count").textContent = done + " of " + l.length + " timed";
     $("t-list").innerHTML = l.map((h, i) => {
       const e = endOf(h), on = Stage.timed(h), open = h.id === sel;
@@ -1170,7 +1226,7 @@
     const what = P.settings.motion === "slides" ? "slides" : "lines";
     $("ready").innerHTML =
       (P.lyrics.trim() ? row("ok", "Lyrics added") : row("no", "No lyrics yet", "lyrics", "Add")) +
-      (Player.ready ? row("ok", "Song: " + esc(Player.file.name)) : row("no", "No song yet", "song", "Add")) +
+      (Player.file ? row("ok", "Song: " + esc(Player.file.name)) : row("ok", "No song, so the video has no sound", "song", "Add")) +
       (!n ? row("warn", "No highlights yet", "highlight", "Add") : t === n ? row("ok", n === 1 ? "The highlight has a time" : "All " + n + " highlights have a time") : row("warn", n - t + " of " + n + " highlights have no time and will not show", "timing", "Set")) +
       (noEnd ? row("warn", noEnd + (noEnd === 1 ? " highlight has" : " highlights have") + " no end, so " + (noEnd === 1 ? "it pops" : "they pop") + " in without a wipe", "noend", "Set") : "") +
       (!M || !q.length ? (M ? row("ok", "All " + what + " have a time") : "") : row("warn", q.length + " of " + M.units.length + " " + what + " have no time" + (M.mode === "focus" ? ", so the page skips them" : " and will not show"), "cue", "Set"));
@@ -1182,8 +1238,8 @@
     $("logo-hint").textContent = P.mark ? BRAND.logo.on : BRAND.logo.off;
     const ok = Player.ready && P.lyrics.trim();
     $("export").disabled = !ok;
-    const mb = (Player.length * (Exporter.SIZES[ex.resolution].bitrate + 128000)) / 8e6;
-    $("export-info").textContent = ok ? "Video of " + fmt(Player.to, 0) + ", up to about " + (mb < 10 ? mb.toFixed(1) : Math.round(mb)) + " MB" : "Add the lyrics and the song first.";
+    const mb = (Player.length * (Exporter.SIZES[ex.resolution].bitrate + (Player.silent ? 0 : 128000))) / 8e6;
+    $("export-info").textContent = ok ? "Video of " + fmt(Player.to, 0) + ", up to about " + (mb < 10 ? mb.toFixed(1) : Math.round(mb)) + " MB" : "Add the lyrics first.";
   }
   const keepEx = () => { try { localStorage.setItem("ihh_export", JSON.stringify(ex)); } catch (e) { /* not kept */ } exportUI(); };
   $("ready").addEventListener("click", (e) => {
@@ -1245,7 +1301,7 @@
           $("mk-left").textContent = left ? (left > 90 ? "about " + Math.round(left / 60) + " min left" : left > 5 ? "about " + Math.ceil(left / 5) * 5 + " s left" : "almost done") : "";
         },
         status(m) { $("mk-status").textContent = m; },
-        slow() { $("mk-note").textContent = "This browser has to play the whole song once. Keep this page open and the screen on."; },
+        slow() { $("mk-note").textContent = "This browser has to play the whole video once. Keep this page open and the screen on."; },
       });
       mk.close();
       if (!video) { toast("Export cancelled"); return; }
@@ -1275,8 +1331,6 @@
     paint();
   }
   qa("[data-tab]").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
-  $("trim-empty").innerHTML = '<p>Add your song first. Then choose here which part of it is in the video.</p><button type="button" class="btn main" id="trim-add">Add your song</button>';
-  $("trim-add").addEventListener("click", pickSong);
 
   document.addEventListener("keydown", (e) => {
     if (!P || !Player.ready || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;

@@ -148,7 +148,9 @@ const Back = (() => {
 
   // ---- patterns: one small tile, repeated ----
   const canvas = (w, h) => { const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
-  const kept = (max) => { const m = new Map(); return (key, make) => { let v = m.get(key); if (!v) { v = make(); if (m.size >= max) m.delete(m.keys().next().value); m.set(key, v); } return v; }; };
+  const kept = (max) => { const m = new Map(), get = (key, make) => { let v = m.get(key); if (!v) { v = make(); if (m.size >= max) m.delete(m.keys().next().value); m.set(key, v); } return v; }; get.forget = () => m.clear(); return get; };
+  // a phone can empty pictures that are kept in memory while the page is in the background: they are made again
+  function refresh() { still.forget(); tileOf.forget(); noise = small = null; }
   const tileOf = kept(24);
   const FIVE = [[0.5, 0.5], [0, 0], [1, 0], [0, 1], [1, 1]]; // the middle and the corners: a staggered pattern
   function tile(b, px) { // px: the size of one repeat on the canvas
@@ -312,5 +314,5 @@ const Back = (() => {
     return { under, spots: many.map((c, i) => { const a = (i / many.length) * Math.PI * 2 + (list ? 0.6 : any(0, 1.2)); return { c, x: Math.round(50 + Math.cos(a) * any(24, 48)), y: Math.round(50 + Math.sin(a) * any(24, 48)), r: Math.round(any(45, 85)) }; }) };
   }
 
-  return { COLORS, TYPES, PATTERNS, MAX_STOPS, MAX_SPOTS, DEFAULT, clean, look, moves, plain, gradient, draw, setPhoto, hasPhoto, colorsOf, recolor };
+  return { COLORS, TYPES, PATTERNS, MAX_STOPS, MAX_SPOTS, DEFAULT, clean, look, moves, plain, gradient, draw, refresh, setPhoto, hasPhoto, colorsOf, recolor };
 })();

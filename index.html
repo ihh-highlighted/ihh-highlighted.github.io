@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="ihh_highlighted">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="icon.svg">
-  <link rel="stylesheet" href="css/app.css?v=4">
+  <link rel="stylesheet" href="css/app.css?v=5">
 </head>
 <body>
 
@@ -65,10 +65,7 @@
       <section class="deck" id="deck" aria-label="Song and timeline">
         <input type="file" id="song-in" accept="audio/*" hidden>
         <input type="file" id="song-any" hidden>
-        <div class="nosong" id="nosong">
-          <button type="button" class="btn main" id="add-song" data-icon="music">Add your song</button>
-          <button type="button" class="link" data-any>Song not in the list? Browse all files</button>
-        </div>
+        <p class="nosong" id="nosong" role="status">Opening the project</p>
         <div class="deck-in" id="controls" hidden>
           <div class="transport">
             <button type="button" id="change-song" class="btn icon" aria-label="Change the song" data-icon="music"></button>
@@ -101,6 +98,7 @@
             <button type="button" class="btn icon" id="cue-next" aria-label="One forward" data-icon="next"></button>
           </div>
         </div>
+        <p class="addsong" id="add-line" hidden>No song yet. <button type="button" class="link" data-song>Click here to add one</button></p>
       </section>
 
       <section class="panel">
@@ -151,8 +149,17 @@
 
         <!-- trim -->
         <div class="pane" data-pane="trim">
-          <div class="empty" id="trim-empty"></div>
-          <div class="t-body" id="trim-body">
+          <div class="t-body" id="trim-silent" hidden>
+            <label class="slide"><span>Video length <b id="v-length"></b></span><input type="range" id="t-length" min="1" max="300" step="1"></label>
+            <div class="lenrow">
+              <button type="button" class="btn" data-len="-1" aria-label="One second shorter">−</button>
+              <input type="text" inputmode="decimal" class="tin" id="in-length" aria-label="Video length, like 1:30" autocomplete="off">
+              <button type="button" class="btn" data-len="1" aria-label="One second longer">+</button>
+            </div>
+            <p class="addsong">No song used yet. <button type="button" class="link" data-song>Click here to add a song</button></p>
+            <button type="button" class="link start" data-any>Song not in the list? Browse all files</button>
+          </div>
+          <div class="t-body" id="trim-body" hidden>
             <p class="hint cut" id="song-name"></p>
             <label class="slide"><span>Video starts at <b id="v-from"></b></span><input type="range" id="t-from" min="0" step="0.05"></label>
             <button type="button" class="btn" id="from-now">Start at <b class="nowt"></b></button>
@@ -312,16 +319,16 @@
   <dialog id="dlg" class="dlg"></dialog>
   <div id="toast" class="toast" role="status"></div>
 
-  <script src="js/brand.js?v=4"></script>
-  <script src="js/styles.js?v=4"></script>
-  <script src="js/back.js?v=4"></script>
-  <script src="js/textmap.js?v=4"></script>
-  <script src="js/motion.js?v=4"></script>
-  <script src="js/stage.js?v=4"></script>
-  <script src="js/store.js?v=4"></script>
-  <script src="js/player.js?v=4"></script>
-  <script src="js/exporter.js?v=4"></script>
-  <script src="js/popups.js?v=4"></script>
-  <script src="js/app.js?v=4"></script>
+  <script src="js/brand.js?v=5"></script>
+  <script src="js/styles.js?v=5"></script>
+  <script src="js/back.js?v=5"></script>
+  <script src="js/textmap.js?v=5"></script>
+  <script src="js/motion.js?v=5"></script>
+  <script src="js/stage.js?v=5"></script>
+  <script src="js/store.js?v=5"></script>
+  <script src="js/player.js?v=5"></script>
+  <script src="js/exporter.js?v=5"></script>
+  <script src="js/popups.js?v=5"></script>
+  <script src="js/app.js?v=5"></script>
 </body>
 </html>

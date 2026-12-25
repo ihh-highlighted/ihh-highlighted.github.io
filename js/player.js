@@ -1,8 +1,10 @@
 // player.js - plays the song. It is decoded once and every jump starts at the exact sample, and the clock is the sound
 // hardware's own, so what you hear and the times you set never drift apart.
+// Without a song it is a silent clock with a length of its own, so everything can be timed and played all the same.
 const Player = (() => {
   let ctx = null, buffer = null, source = null, at = 0, since = 0, playing = false, timer = 0, token = 0;
   let from = 0, to = 0; // the part of the song that is used
+  let still = 0; // no song: where the silent clock ends, in seconds (0 = there is a song, or nothing is open)
   const watchers = [];
   const tell = () => watchers.forEach((f) => { try { f(); } catch (e) { console.error(e); } });
 
@@ -10,6 +12,7 @@ const Player = (() => {
     if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
     return ctx;
   }
+  const clock = () => (buffer ? ctx.currentTime : performance.now() / 1000), end = () => (buffer ? buffer.duration : still);
   function stopSource() {
     if (!source) return;
     try { source.stop(); } catch (e) { /* had not started */ }
@@ -18,13 +21,14 @@ const Player = (() => {
   }
   function start(t) {
     stopSource();
+    at = t; since = clock();
+    if (!buffer) return;
     source = ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(ctx.destination);
-    at = t; since = ctx.currentTime;
     source.start(0, t);
   }
-  const time = () => (!buffer ? 0 : Math.min(buffer.duration, Math.max(0, at + (playing ? ctx.currentTime - since : 0))));
+  const time = () => Math.min(end(), Math.max(0, at + (playing ? clock() - since : 0)));
 
   function halt(t) {
     playing = false;
@@ -33,8 +37,8 @@ const Player = (() => {
     at = t;
   }
   function play() {
-    if (!buffer || playing) return;
-    if (context().state === "suspended") ctx.resume();
+    if (!end() || playing) return;
+    if (buffer && context().state === "suspended") ctx.resume();
     let t = time();
     if (t < from || t >= to - 0.01) t = from;
     playing = true;
@@ -48,7 +52,7 @@ const Player = (() => {
     tell();
   }
   function seek(t) {
-    if (!buffer) return;
+    if (!end()) return;
     t = Math.min(to, Math.max(from, t));
     if (playing) start(t); else at = t;
     tell();
@@ -64,8 +68,17 @@ const Player = (() => {
   function unload() {
     token++;
     halt(0);
-    buffer = null; from = to = 0;
+    buffer = null; from = to = still = 0;
     api.file = null;
+    tell();
+  }
+  // no song: the video goes from a to b. The place on the timeline stays when it still fits.
+  function silence(a, b) {
+    const t = still ? time() : a;
+    token++;
+    halt(Math.min(b, Math.max(a, t)));
+    buffer = null; api.file = null;
+    from = a; to = still = b;
     tell();
   }
   // a, b: the saved start and end (0, 0 = the whole song)
@@ -85,17 +98,18 @@ const Player = (() => {
   }
 
   const api = {
-    file: null, load, unload, play, pause, seek, trim,
+    file: null, load, unload, silence, play, pause, seek, trim,
     toggle: () => (playing ? pause() : play()),
     watch: (f) => watchers.push(f),
     get time() { return time(); },
     get playing() { return playing; },
-    get ready() { return !!buffer; },
+    get ready() { return end() > 0; }, // it can play
+    get silent() { return !buffer && still > 0; }, // but there is no song
     get buffer() { return buffer; },
     get from() { return from; },
     get to() { return to; },
     get length() { return Math.max(0, to - from); },
-    get duration() { return buffer ? buffer.duration : 0; },
+    get duration() { return end(); },
   };
   return api;
 })();
