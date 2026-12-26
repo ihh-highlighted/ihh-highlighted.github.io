@@ -3,22 +3,37 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <title>ihh_highlighted</title>
-  <meta name="description" content="Make rhyme highlight videos: paste the lyrics, highlight the rhymes, set the times and export. Free, by ihh_highlighted.">
+  <!-- for Google and for link previews (Reddit, WhatsApp, Discord). The address of the site is written out here: change it when the site moves -->
+  <title>Rhyme Scheme Maker &amp; Highlighter, Free | ihh_highlighted</title>
+  <meta name="description" content="Free rhyme scheme maker. Paste lyrics, highlight the rhymes in color, add your song and export a rhyme scheme video for YouTube, Shorts or Reels. No sign-up.">
+  <link rel="canonical" href="https://ihh-highlighted.github.io/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ihh_highlighted">
+  <meta property="og:title" content="Rhyme Scheme Maker: highlight rhymes, export the video">
+  <meta property="og:description" content="Paste lyrics, highlight the rhymes in color and export a video. Free, no sign-up.">
+  <meta property="og:url" content="https://ihh-highlighted.github.io/">
+  <meta property="og:image" content="https://ihh-highlighted.github.io/assets/example.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="720">
+  <meta property="og:image:alt" content="A verse with every rhyme highlighted in its own color">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"ihh_highlighted","alternateName":"Rhyme Scheme Maker by ihh_highlighted","url":"https://ihh-highlighted.github.io/","image":"https://ihh-highlighted.github.io/assets/example.png","description":"Free rhyme scheme maker: paste lyrics, highlight the rhymes in color, set the times by hand and export a video.","applicationCategory":"MultimediaApplication","operatingSystem":"Any","browserRequirements":"Requires JavaScript","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"creator":{"@type":"Organization","name":"ihh_highlighted","logo":"https://ihh-highlighted.github.io/assets/icon-512.png","sameAs":["https://www.youtube.com/@IHH_HIGHLIGHTED","https://www.instagram.com/ihh_highlighted/"]}}</script>
   <meta name="theme-color" content="#000000">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="ihh_highlighted">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" type="image/svg+xml" href="icon.svg">
-  <link rel="stylesheet" href="css/app.css?v=5">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
+  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <link rel="stylesheet" href="css/app.css?v=7">
 </head>
 <body>
 
   <!-- MAIN SCREEN -->
   <main id="home" class="home">
     <header class="hero">
-      <h1 class="wm" translate="no">ihh_<b>highlighted</b></h1>
-      <p>Highlight the rhymes, set every time by hand, export your video. Free for everyone.</p>
+      <div class="wm" translate="no">ihh_<b>highlighted</b></div>
+      <h1>Rhyme scheme maker</h1>
+      <p>Highlight the rhymes in any lyrics, set every time by hand, export your video. Free for everyone, no sign-up.</p>
       <div class="hero-act">
         <button type="button" id="new" class="btn main" data-icon="plus">New project</button>
         <button type="button" id="open-file" class="btn" data-icon="file">Open file</button>
@@ -26,9 +41,34 @@
       </div>
     </header>
 
-    <section aria-label="Your projects">
-      <h2 id="list-title">Your projects</h2>
+    <section id="mine" aria-label="Your projects" hidden>
+      <h2>Your projects</h2>
       <div id="projects" class="projects"></div>
+    </section>
+
+    <section aria-label="How it works">
+      <h2>How to make a rhyme scheme video</h2>
+      <ol class="how">
+        <li><b>Lyrics</b>Paste the lyrics. Add your song too, if you like.</li>
+        <li><b>Highlight</b>Tap a word, or drag over a part of it. Give every rhyme sound its own color. One word can have several.</li>
+        <li><b>Timing</b>Set when each highlight shows up.</li>
+        <li><b>Export</b>Save the video and post it.</li>
+      </ol>
+      <figure class="example">
+        <img src="assets/example.png" width="1280" height="720" loading="lazy" alt="Four lines of lyrics. The words hesitation, dedication, meditation and celebration have four highlights each, one color for every syllable that rhymes: yellow, green, blue and pink. Night, line, rhymes and like are orange">
+        <figcaption>One color for each rhyme sound, and one word can have several. Made with this tool.</figcaption>
+      </figure>
+    </section>
+
+    <section class="faq" aria-label="Questions">
+      <h2>Questions</h2>
+      <details><summary>What is a rhyme scheme?</summary><p>The pattern of the rhymes in a verse. In poems it is written with letters, like ABAB, where lines with the same letter rhyme. In rap many rhymes are inside the lines, so it is easier to see when every rhyme sound has its own color.</p></details>
+      <details><summary>Does it find the rhymes for me?</summary><p>No, you highlight them yourself. That way the video shows the rhymes the way you hear them, also the ones a computer misses.</p></details>
+      <details><summary>Is it free?</summary><p>Yes, and there is no sign-up. The videos have a small ihh_highlighted logo on them.</p></details>
+      <details><summary>Do I need the song?</summary><p>No. You can add an audio file like MP3, M4A or WAV, or make a video without sound and choose how long it is.</p></details>
+      <details><summary>Can I make Shorts, Reels and TikToks?</summary><p>Yes. Choose 16:9 for a normal YouTube video, or 9:16 for Shorts, Reels and TikTok.</p></details>
+      <details><summary>Does it work on a phone?</summary><p>Yes, it runs in the browser on phones and computers. Chrome works best.</p></details>
+      <details><summary>Where are my songs and projects?</summary><p>On your device, in this browser. They are not uploaded. If you clear the data of this site they are gone, so save a project file of the ones you want to keep.</p></details>
     </section>
 
     <section aria-label="Follow ihh_highlighted">
@@ -125,6 +165,7 @@
           </div>
           <span class="lab">Color for highlights and underlines</span>
           <div class="swatches" id="colors" role="group" aria-label="Color"></div>
+          <div class="usedrow"><button type="button" class="btn" id="drop" data-icon="dropper">Pick from the video</button><div class="used" id="used" role="group" aria-label="Colors used in this video"></div></div>
           <p class="note" id="tool-hint"></p>
           <div class="dock">
             <button type="button" class="btn" data-do="undo">Undo</button>
@@ -319,16 +360,17 @@
   <dialog id="dlg" class="dlg"></dialog>
   <div id="toast" class="toast" role="status"></div>
 
-  <script src="js/brand.js?v=5"></script>
-  <script src="js/styles.js?v=5"></script>
-  <script src="js/back.js?v=5"></script>
-  <script src="js/textmap.js?v=5"></script>
-  <script src="js/motion.js?v=5"></script>
-  <script src="js/stage.js?v=5"></script>
-  <script src="js/store.js?v=5"></script>
-  <script src="js/player.js?v=5"></script>
-  <script src="js/exporter.js?v=5"></script>
-  <script src="js/popups.js?v=5"></script>
-  <script src="js/app.js?v=5"></script>
+  <script src="js/brand.js?v=7"></script>
+  <script src="js/styles.js?v=7"></script>
+  <script src="js/back.js?v=7"></script>
+  <script src="js/textmap.js?v=7"></script>
+  <script src="js/motion.js?v=7"></script>
+  <script src="js/stage.js?v=7"></script>
+  <script src="js/store.js?v=7"></script>
+  <script src="js/player.js?v=7"></script>
+  <script src="js/exporter.js?v=7"></script>
+  <script src="js/popups.js?v=7"></script>
+  <script src="js/colorpick.js?v=7"></script>
+  <script src="js/app.js?v=7"></script>
 </body>
 </html>

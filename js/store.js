@@ -9,7 +9,8 @@ const DEFAULT_SETTINGS = {
   lineHeight: 1.4,
   bg: Back.DEFAULT,
   hlStyle: "solid",
-  wipe: false, // false: a highlight pops in at its start. true: it wipes from its start to its end
+  wipe: false, // false: a highlight pops in at its start. true: it wipes in from its start, for as long as its length
+  wipeLen: 0.5, // the length a highlight begins with, in seconds
   motion: "scroll", // see motion.js
   ease: false, // keyframes: false = one steady speed, true = starts and stops softly
   slideLines: 4, slideTrans: "rise", slideDur: 0.5, lineDim: 45,
@@ -83,6 +84,7 @@ const Store = (() => {
       bg: Back.clean(old.bg || outsideBack(old)),
       hlStyle: StyleKit.HL_STYLES.some((h) => h.id === s.hlStyle) ? s.hlStyle : d.hlStyle,
       wipe: !!s.wipe,
+      wipeLen: num(+s.wipeLen, 0.05, 60, d.wipeLen),
       motion: one(Motion.MODES, ({ reveal: "lines", follow: "focus" })[s.motion] || s.motion, d.motion),
       ease: !!s.ease,
       slideLines: Math.round(num(+s.slideLines, 1, 12, d.slideLines)), slideTrans: one(Motion.TRANS, s.slideTrans, d.slideTrans),
@@ -239,9 +241,9 @@ const Store = (() => {
       id: p.id, title: p.title, lyrics: p.lyrics, format: p.format, mark: p.mark, madeWith: BRAND.name, credit: credit || "",
       settings: Object.assign({}, s, {
         bgColor, bgImage, bgImageEffect: "plain", marginLeftPercent: s.margin, marginRightPercent: s.margin, textStyle: "flat",
-        hlAnim: s.wipe ? "wipe" : "none", hlSmooth: false, motion: ({ lines: "reveal", focus: "follow" })[s.motion] || s.motion, lineDim: s.motion === "slides" ? 0 : s.lineDim,
+        hlAnim: s.wipe ? "wipe" : "none", hlAnimBy: "length", hlAnimLen: s.wipeLen, hlSmooth: false, motion: ({ lines: "reveal", focus: "follow" })[s.motion] || s.motion, lineDim: s.motion === "slides" ? 0 : s.lineDim,
       }),
-      highlights: p.highlights.map((h) => Object.assign({}, h, { anim: s.wipe && h.animDuration ? "wipe" : "none", timestamp: h.startTime || 0 })),
+      highlights: p.highlights.map((h) => Object.assign({}, h, { anim: s.wipe ? "wipe" : "none", timestamp: h.startTime || 0 }, Stage.timed(h) ? { animDuration: Stage.long(h) } : null)),
       keyframes: (p.points.some((k) => k.time <= p.trimStart + Stage.NEAR) ? [] : [{ time: p.trimStart, down: 0 }]).concat(p.points).map((k, i) => ({ id: "kf_" + i, time: k.time, scrollY: (Stage.yOf(k, L) + shift) })),
       slides: p.cuts ? { cuts: p.cuts.map(line).filter(Boolean).map((l) => ({ i: l.n, text: l.text })) } : null,
       wordTimings: (s.motion === "scroll" ? [] : p.cues).reduce((o, c) => Object.assign(o, { [c.at]: c.time }), {}),

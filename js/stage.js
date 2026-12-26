@@ -119,11 +119,11 @@ const Stage = (() => {
 
   // ---- highlights ----
   const timed = (h) => typeof h.startTime === "number";
-  const wipes = (h, s) => s.wipe && h.animDuration > 0;
+  const long = (h) => h.animDuration || DEFAULT_SETTINGS.wipeLen; // how long its wipe takes, in seconds
   // How much of a highlight is there at time t: 0 .. 1. Only the times set by hand count.
   function shown(h, s, t) {
     if (!timed(h) || t < h.startTime) return 0;
-    return wipes(h, s) ? Math.min(1, (t - h.startTime) / h.animDuration) : 1;
+    return s.wipe ? Math.min(1, (t - h.startTime) / long(h)) : 1;
   }
   function mark(ctx, rows, a, b, color, type, style, part) {
     for (const l of rows) {
@@ -156,23 +156,25 @@ const Stage = (() => {
     }));
   }
 
-  // the small mark: in the corner of a wide video, at the top of a tall one (the buttons of Shorts and Reels cover the rest)
+  // the watermark: the logo, drawn with the same numbers as .wm in app.css, on a black box. In the corner of a wide video, at the
+  // top of a tall one (the buttons of Shorts and Reels cover the rest)
   function brand(ctx, w, h) {
     const tall = h > w, k = w / (tall ? 1080 : 1920), fs = 25 * k, a = "ihh_", b = "highlighted";
     ctx.save();
-    ctx.font = "bold " + fs + "px jost, sans-serif";
+    ctx.font = "600 " + fs + 'px "Jost UI", jost, sans-serif';
+    ctx.letterSpacing = -0.02 * fs + "px";
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
-    const wa = ctx.measureText(a).width, wb = ctx.measureText(b).width, pad = 9 * k, bh = 42 * k, bw = wa + wb + pad * 3.4;
-    const x = tall ? (w - bw) / 2 : w - bw - 34 * k, y = tall ? 92 * k : h - bh - 30 * k, base = y + bh * 0.66;
+    const wa = ctx.measureText(a).width, wb = ctx.measureText(b).width, in1 = 0.14 * fs, box = 1.16 * fs, padX = 10 * k, padY = 6.5 * k, bh = box + padY * 2, bw = wa + wb + in1 * 2 + padX * 2;
+    const x = tall ? (w - bw) / 2 : w - bw - 34 * k, y = tall ? 92 * k : h - bh - 30 * k, base = y + padY + 0.9 * fs;
     ctx.globalAlpha = 0.92;
     ctx.fillStyle = "#000000";
     ctx.fillRect(x, y, bw, bh);
     ctx.fillStyle = "#ffffff";
-    ctx.fillRect(x + pad * 1.2 + wa + 1 * k, y + 6 * k, wb + pad * 1.2, bh - 12 * k);
-    ctx.fillText(a, x + pad * 1.2, base);
+    ctx.fillRect(x + padX + wa, y + padY, wb + in1 * 2, box);
+    ctx.fillText(a, x + padX, base);
     ctx.fillStyle = "#000000";
-    ctx.fillText(b, x + pad * 1.8 + wa + 1 * k, base);
+    ctx.fillText(b, x + padX + wa + in1, base);
     ctx.restore();
   }
 
@@ -269,5 +271,5 @@ const Stage = (() => {
     }));
   }
 
-  return { NEAR, dims, sizes, draw, layout, measure, viewAt, yOf, placeOf, outsideShift, timed, wordAt, letterAt, marksAt };
+  return { NEAR, dims, sizes, draw, layout, measure, viewAt, yOf, placeOf, outsideShift, timed, long, wordAt, letterAt, marksAt };
 })();

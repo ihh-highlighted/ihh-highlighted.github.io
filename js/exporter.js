@@ -425,7 +425,7 @@ const BgKeeper = (() => {
     try {
       if (!("Notification" in window) || Notification.permission !== "granted") return;
       const reg = navigator.serviceWorker && (await navigator.serviceWorker.getRegistration());
-      const opts = { body, icon: "icon.svg", tag: "ihh-export" };
+      const opts = { body, icon: "assets/icon-192.png", tag: "ihh-export" };
       if (reg && reg.showNotification) await reg.showNotification(title, opts);
       else new Notification(title, opts);
     } catch (e) { /* optional */ }

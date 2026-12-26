@@ -1,6 +1,6 @@
 // app.js - the main screen and the editor.
-// Every time is set by hand: a highlight without a start time is not in the video, and a wipe lasts exactly from the start
-// to the end that was set. Nothing is guessed.
+// Every time is set by hand: a highlight without a start time is not in the video, and a wipe takes as long as the length
+// says (half a second to begin with). Nothing is guessed.
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id), qa = (s, el) => Array.from((el || document).querySelectorAll(s));
@@ -13,7 +13,7 @@
     ["#FFB380", "Light orange"], ["#FF6600", "Orange"], ["#993D00", "Dark orange"], ["#FFFFFF", "White"], ["#A0A0A0", "Light gray"], ["#505050", "Dark gray"],
     ["#E60000", "Red"], ["#9D4EDD", "Purple"], ["#2962FF", "Blue"], ["#8B5A2B", "Brown"], ["#000000", "Black"],
   ];
-  const swatches = (l, own) => l.map(([c, n]) => `<button type="button" data-c="${c}" style="--c:${c}" title="${n}" aria-label="${n}"></button>`).join("") + `<label class="own" title="Your own color"><input type="color" id="${own}" value="#ff007f" aria-label="Your own color"></label>`;
+  const swatches = (l, own) => l.map(([c, n]) => `<button type="button" data-c="${c}" style="--c:${c}" title="${n}" aria-label="${n}"></button>`).join("") + `<label class="own" title="Your own color" style="--c:#ff007f"><input type="color" id="${own}" value="#ff007f" aria-label="Your own color"></label>`;
 
   const fontsHere = Store.loadFonts().then(() => fontsUI(), (e) => console.warn("The own fonts could not be read:", e));
   let P = null; // the open project
@@ -21,7 +21,7 @@
   let sel = null; // the highlight that is open in Timing
   let shift = 0, size = null; // moved and zoomed by hand, and not saved as a keyframe yet
   let page = null; // slides and lines: the one that is looked at, whatever the time
-  let drag = null, spots = [];
+  let drag = null, spots = [], trial = null; // trial: a word that shows the color while it is being chosen
   let undo = [], redo = [], kfUndo = [], kfRedo = [], before = []; // before: backgrounds to go back to
   const loose = () => { shift = 0; size = null; page = null; }; // back to what the video shows at this time
 
@@ -75,11 +75,7 @@
   };
   function list() {
     const all = Store.all(), box = $("projects");
-    $("list-title").textContent = all.length ? "Your projects" : "How it works";
-    if (!all.length) {
-      box.innerHTML = '<ol class="how"><li><b>Lyrics</b>Paste the lyrics. Add your song too, if you like.</li><li><b>Highlight</b>Tap or drag over the words that rhyme.</li><li><b>Timing</b>Set when each highlight shows up.</li><li><b>Export</b>Save the video and post it.</li></ol>';
-      return;
-    }
+    $("mine").hidden = !all.length;
     box.innerHTML = all.map((p) => {
       const n = p.highlights.length, t = p.highlights.filter(Stage.timed).length;
       return `<article class="proj" data-id="${esc(p.id)}">
@@ -181,6 +177,7 @@
     if (p.settings.bg.type === "photo") Store.photo(p.id).then((f) => f && showPhoto(p, f)).catch((e) => console.warn("The photo could not be read:", e));
   }
   function closeProject() {
+    ColorPick.close();
     flush();
     Player.unload();
     Back.setPhoto(null, null);
@@ -248,7 +245,7 @@
   }
   // No song: the video gets a length of its own, and everything else works as usual. A project whose song is missing here
   // (videoLen is null, but a part was chosen) keeps that part, so its times still fit.
-  const lastTime = (p) => Math.max(0, ...p.highlights.filter(Stage.timed).map((h) => h.startTime + (h.animDuration || 0)), ...p.points.map((k) => k.time), ...p.cues.map((c) => c.time));
+  const lastTime = (p) => Math.max(0, ...p.highlights.filter(Stage.timed).map((h) => h.startTime + (p.settings.wipe ? Stage.long(h) : 0)), ...p.points.map((k) => k.time), ...p.cues.map((c) => c.time));
   function goSilent() {
     if (P.videoLen || P.trimEnd <= P.trimStart) {
       P.videoLen = P.videoLen || Math.min(3600, Math.max(30, Math.ceil(lastTime(P) - P.trimStart) + 2));
@@ -368,7 +365,7 @@
       asked = false;
       if (!P) return;
       const n = page !== null && plan() ? Math.min(page, plan().units.length - 1) : null;
-      spots = Stage.draw(ctx, cv.width, cv.height, { p: P, t: Player.time, shift, size, page: n, show: show(), real: tab === "style", selected: tab === "timing" && !Player.playing ? sel : null, drag });
+      spots = Stage.draw(ctx, cv.width, cv.height, { p: P, t: Player.time, shift, size, page: n, show: show(), real: tab === "style", selected: tab === "timing" && !Player.playing ? sel : null, drag: drag || (trial && tab === "highlight" ? { ranges: [[trial.startIdx, trial.endIdx]], color, type: kind() } : null) });
       if (!P.lyrics.trim()) {
         ctx.fillStyle = P.settings.textColor;
         ctx.textAlign = "center";
@@ -536,6 +533,8 @@
     redo = [];
   }
   function changed() { // after any change of the highlights
+    trial = null;
+    usedUI();
     if (sel && !P.highlights.some((h) => h.id === sel)) sel = null;
     save();
     if (tab === "timing") timingUI();
@@ -598,13 +597,59 @@
   }
   qa("#tools [data-v]").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.v)));
   $("colors").innerHTML = swatches(COLORS, "own");
+  // which circle is on: one of the ready ones, or your own
+  function circles(id, c) {
+    let own = true;
+    qa("#" + id + " [data-c]").forEach((b) => { const on = b.dataset.c.toLowerCase() === c.toLowerCase(); b.classList.toggle("on", on); if (on) own = false; });
+    const l = $(id).querySelector(".own");
+    l.classList.toggle("on", own);
+    l.style.setProperty("--c", c);
+    l.firstElementChild.value = c;
+  }
   function setColor(c) {
     color = c;
-    qa("#colors [data-c]").forEach((b) => b.classList.toggle("on", b.dataset.c.toLowerCase() === c.toLowerCase()));
+    circles("colors", c);
+    qa("#used [data-c]").forEach((b) => b.classList.toggle("on", b.dataset.c === c.toLowerCase()));
     if (tool === "clear") setTool("highlight");
   }
   $("colors").addEventListener("click", (e) => { const b = e.target.closest("[data-c]"); if (b) setColor(b.dataset.c); });
-  $("own").addEventListener("input", (e) => setColor(e.target.value));
+  $("own").addEventListener("input", (e) => { setColor(e.target.value); tryOn(); });
+
+  // ---- colors that are in the video already ----
+  const marked = () => [...new Set(order().map((h) => h.color.toLowerCase()))];
+  function usedUI() {
+    const l = marked();
+    $("used").innerHTML = l.map((c) => `<button type="button" data-c="${c}" style="--c:${c}" class="${c === color.toLowerCase() ? "on" : ""}" aria-label="Used in this video: ${c}"></button>`).join("");
+  }
+  $("used").addEventListener("click", (e) => { const b = e.target.closest("[data-c]"); if (b) setColor(b.dataset.c); });
+  $("drop").addEventListener("click", () => { Player.pause(); ColorPick.fromVideo((c) => { if (c && P) setColor(c); }); });
+  // While your own color is chosen, a word without a highlight shows it, next to the others. It is not a highlight yet.
+  function tryOn() {
+    if (tab !== "highlight" || !P) return;
+    if (!trial) {
+      let far = Infinity;
+      spots.forEach((o) => o.rows.forEach((l) => {
+        const y = l.mid * o.z + o.y;
+        if (y < 0 || y > cv.height) return;
+        l.words.forEach((w, i) => {
+          const d = Math.abs(y - cv.height / 2) + i * 0.01;
+          if (d < far && w.text.replace(/[^\p{L}\p{N}]/gu, "").length > 2 && !P.highlights.some((h) => h.startIdx < w.endIdx && h.endIdx > w.startIdx)) { far = d; trial = w; }
+        });
+      }));
+    }
+    ColorPick.note(trial ? "Shown on “" + trial.text + "” to try it. Tap a word in the video to use it." : "Tap a word in the video to use it.");
+    paint();
+  }
+  ColorPick.setup({
+    used: () => (P ? marked().concat(P.settings.textColor, P.settings.bg.type === "color" ? P.settings.bg.color : []) : []),
+    at(c, x, y) { // the exact color of the highlight under the finger
+      if (c !== cv || !P) return null;
+      const p = at({ clientX: x, clientY: y }), m = Stage.marksAt(spots, P.highlights.filter((h) => tab === "highlight" || !Player.ready || (Stage.timed(h) && h.startTime <= Player.time)), p.x, p.y, 0);
+      return m.length ? m[m.length - 1].color : null;
+    },
+    opened(i) { if (i.id === "own") { Player.pause(); if (tool === "clear") setTool("highlight"); tryOn(); } },
+    closed() { trial = null; paint(); },
+  });
 
   // ---- fingers on the preview: one finger marks or scrolls, two fingers zoom ----
   const at = (e) => { const r = cv.getBoundingClientRect(); return { x: ((e.clientX - r.left) * cv.width) / r.width, y: ((e.clientY - r.top) * cv.height) / r.height, k: Stage.dims(P)[0] / r.width }; };
@@ -759,17 +804,26 @@
   const order = () => P.highlights.slice().sort((a, b) => a.startIdx - b.startIdx || (a.type < b.type ? -1 : 1));
   const word = (h) => P.lyrics.slice(h.startIdx, h.endIdx);
   const chosen = () => P.highlights.find((h) => h.id === sel) || null;
-  const endOf = (h) => (Stage.timed(h) && h.animDuration ? h.startTime + h.animDuration : null);
   let auto = false;
   try { auto = localStorage.getItem("ihh_next") === "1"; } catch (e) { /* not kept */ }
   $("t-auto").checked = auto;
   $("t-auto").addEventListener("change", () => { auto = $("t-auto").checked; try { localStorage.setItem("ihh_next", auto ? "1" : "0"); } catch (e) { /* not kept */ } });
 
-  const when = (which, label, value, on) => `<div class="when" data-end="${which}"><span class="lab">${label}</span>
-    <button type="button" class="btn" data-n="-0.05" aria-label="${label} a little earlier"${on ? "" : " disabled"}>−</button>
-    <input type="text" inputmode="decimal" class="tin" id="in-${which}" placeholder="Not set" value="${value}" aria-label="${label} at" autocomplete="off">
-    <button type="button" class="btn" data-n="0.05" aria-label="${label} a little later"${on ? "" : " disabled"}>+</button>
+  const startRow = (h, on) => `<div class="when" data-row="start"><span class="lab">Starts</span>
+    <button type="button" class="btn" data-n="-0.05" aria-label="Starts a little earlier"${on ? "" : " disabled"}>−</button>
+    <input type="text" inputmode="decimal" class="tin" placeholder="Not set" value="${on ? fmt(h.startTime) : ""}" aria-label="Starts at" autocomplete="off">
+    <button type="button" class="btn" data-n="0.05" aria-label="Starts a little later"${on ? "" : " disabled"}>+</button>
     <button type="button" class="btn main" data-set>Set <b class="nowt">${fmt(Player.time)}</b></button></div>`;
+  // how long the wipe takes, and in small letters when that makes it end
+  const lengthRow = (h, on) => {
+    const v = lengthOf(h), end = on ? h.startTime + v : 0;
+    return `<div class="grp len" data-row="length"><span class="lab">Animation length</span><div class="when">
+    <button type="button" class="btn" data-n="-0.1" aria-label="Shorter">−</button>
+    <input type="text" inputmode="decimal" class="tin" value="${v.toFixed(2)} s" aria-label="Animation length in seconds" autocomplete="off">
+    <button type="button" class="btn" data-n="0.1" aria-label="Longer">+</button>
+    <small>${on ? "Ends at " + fmt(end) + (end > Player.to + 0.005 ? ", after the video" : "") : "Set the start to see when it ends"}</small></div>
+    ${P.highlights.some((x) => lengthOf(x) !== v) ? '<button type="button" class="link start" data-a="all">Use this length for all highlights</button>' : ""}</div>`;
+  };
   function timingUI() {
     const l = order(), done = l.filter(Stage.timed).length, wipe = P.settings.wipe;
     qa("#anim [data-v]").forEach((b) => b.classList.toggle("on", (b.dataset.v === "wipe") === wipe));
@@ -780,11 +834,10 @@
     if (why) { if (!l.length) $("t-go").addEventListener("click", () => setTab("highlight")); return; }
     $("t-count").textContent = done + " of " + l.length + " timed";
     $("t-list").innerHTML = l.map((h, i) => {
-      const e = endOf(h), on = Stage.timed(h), open = h.id === sel;
-      const time = on ? fmt(h.startTime) + (wipe && e ? " – " + fmt(e) : "") : "Not set";
+      const on = Stage.timed(h), open = h.id === sel, time = on ? fmt(h.startTime) : "Not set";
       return `<div class="hl${open ? " open" : ""}" data-id="${h.id}">
         <button type="button" class="hl-head" aria-expanded="${open}"><i class="${h.type}" style="--c:${h.color}"></i><b>${esc(word(h))}</b><span class="${on ? "" : "off"}">${time}</span></button>
-        ${open ? `<div class="hl-body">${when("start", "Starts", on ? fmt(h.startTime) : "", on)}${wipe ? when("end", "Ends", e ? fmt(e) : "", !!e) : ""}
+        ${open ? `<div class="hl-body">${startRow(h, on)}${wipe ? lengthRow(h, on) : ""}
           <div class="hl-row"><button type="button" class="btn" data-a="play"${on ? "" : " disabled"}>Play</button><button type="button" class="btn" data-a="clear"${on ? "" : " disabled"}>Clear time</button><button type="button" class="btn" data-a="next"${i < l.length - 1 ? "" : " disabled"}>Next</button></div></div>` : ""}
       </div>`;
     }).join("");
@@ -810,42 +863,30 @@
   }
   const goNext = () => { const l = order(), h = l[l.findIndex((x) => x.id === sel) + 1]; if (h) select(h.id); };
 
-  // which: "start" or "end". Setting one never moves the other. -> true when it was set
-  function setTime(which, t) {
+  // Its own length, or the one a highlight without a time will get.
+  const lengthOf = (h) => (Stage.timed(h) || h.animDuration ? Stage.long(h) : P.settings.wipeLen);
+  const put = (test, f) => { remember(); P.highlights = P.highlights.map((x) => (test(x) ? Object.assign({}, x, f(x)) : x)); changed(); };
+  // The length stays when the start moves, so the end moves along.
+  function setStart(t) {
     const h = chosen();
-    if (!h) return false;
-    t = round(Math.min(Player.to, Math.max(Player.from, t)));
-    const e = endOf(h);
-    if (which === "end" && (!Stage.timed(h) || t <= h.startTime)) {
-      toast(Stage.timed(h) ? "The end has to come after the start." : "Set the start first.");
-      timingUI();
-      return false;
-    }
-    remember();
-    P.highlights = P.highlights.map((x) => {
-      if (x !== h) return x;
-      const n = Object.assign({}, x);
-      if (which === "end") n.animDuration = round(t - h.startTime);
-      else {
-        n.startTime = t;
-        delete n.animDuration;
-        if (e && e > t) n.animDuration = round(e - t);
-        else if (e) toast("The end was before the new start, so it was removed.");
-      }
-      return n;
-    });
-    changed();
-    return true;
+    if (h) put((x) => x === h, () => ({ startTime: round(Math.min(Player.to, Math.max(Player.from, t))), animDuration: lengthOf(h) }));
+  }
+  function setLength1(v) {
+    const h = chosen();
+    if (h) put((x) => x === h, () => ({ animDuration: round(Math.min(60, Math.max(0.05, v))) }));
   }
   $("t-list").addEventListener("click", (e) => {
     const box = e.target.closest(".hl"), b = e.target.closest("button");
     if (!box || !b || b.disabled) return;
     if (b.classList.contains("hl-head")) { if (sel === box.dataset.id) { sel = null; timingUI(); paint(); } else select(box.dataset.id); return; }
-    const row = b.closest(".when"), h = chosen();
-    if (row) {
-      const which = row.dataset.end;
-      if (b.dataset.n) setTime(which, (which === "end" ? endOf(h) : h.startTime) + +b.dataset.n);
-      else if (setTime(which, Player.time) && auto && which === (P.settings.wipe ? "end" : "start")) goNext();
+    const h = chosen(), row = b.closest("[data-row]");
+    if (b.dataset.n) { if (row.dataset.row === "start") setStart(h.startTime + +b.dataset.n); else setLength1(lengthOf(h) + +b.dataset.n); }
+    else if (b.dataset.set !== undefined) { setStart(Player.time); if (auto) goNext(); }
+    else if (b.dataset.a === "all") {
+      const v = lengthOf(h);
+      P.settings.wipeLen = v; // also for the ones that get their time later
+      put(() => true, () => ({ animDuration: v }));
+      toast("Every highlight now takes " + v.toFixed(2) + " s");
     } else if (b.dataset.a === "play") { loose(); Player.pause(); Player.seek(h.startTime - 1); Player.play(); }
     else if (b.dataset.a === "next") goNext();
     else if (b.dataset.a === "clear") {
@@ -855,10 +896,10 @@
     }
   });
   $("t-list").addEventListener("change", (e) => {
-    const row = e.target.closest(".when");
+    const row = e.target.closest("[data-row]");
     if (!row) return;
-    const t = parse(e.target.value);
-    if (isNaN(t)) { if (e.target.value.trim()) toast("Write the time like 0:12.50"); timingUI(); } else setTime(row.dataset.end, t);
+    const txt = e.target.value.trim(), start = row.dataset.row === "start", t = start ? parse(txt) : parseFloat(txt.replace(",", "."));
+    if (start ? isNaN(t) : !(t > 0)) { if (txt) toast(start ? "Write the time like 0:12.50" : "Write the length in seconds, like 0.5"); timingUI(); } else if (start) setStart(t); else setLength1(t);
   });
   $("t-list").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.classList.contains("tin")) e.target.blur(); });
   qa("#anim [data-v]").forEach((b) => b.addEventListener("click", () => { P.settings.wipe = b.dataset.v === "wipe"; save(); timingUI(); paint(); }));
@@ -927,7 +968,7 @@
     // background
     pickOn("#b-type", b.type);
     qa("[data-back]").forEach((x) => (x.hidden = x.dataset.back !== b.type));
-    qa("#b-colors [data-c]").forEach((x) => x.classList.toggle("on", x.dataset.c.toLowerCase() === b.color.toLowerCase()));
+    circles("b-colors", b.color);
     $("b-make").hidden = b.type === "photo";
     $("b-undo").disabled = !before.length;
     if (b.type === "gradient") gradientUI();
@@ -1221,14 +1262,13 @@
   if (!Exporter.SIZES[ex.resolution]) ex.resolution = "1080p";
   const quiet = () => { const M = plan(); return M ? M.units.filter((u) => u.t === null) : []; }; // slides and lines without a time
   function exportUI() {
-    const n = P.highlights.length, t = P.highlights.filter(Stage.timed).length, noEnd = P.settings.wipe ? P.highlights.filter((h) => Stage.timed(h) && !h.animDuration).length : 0, M = plan(), q = quiet();
+    const n = P.highlights.length, t = P.highlights.filter(Stage.timed).length, M = plan(), q = quiet();
     const row = (state, text, where, label) => `<li class="${state}">${state === "ok" ? ICON.check : ICON.alert}<span>${text}</span>${where ? `<button type="button" class="link" data-go="${where}">${label}</button>` : ""}</li>`;
     const what = P.settings.motion === "slides" ? "slides" : "lines";
     $("ready").innerHTML =
       (P.lyrics.trim() ? row("ok", "Lyrics added") : row("no", "No lyrics yet", "lyrics", "Add")) +
       (Player.file ? row("ok", "Song: " + esc(Player.file.name)) : row("ok", "No song, so the video has no sound", "song", "Add")) +
       (!n ? row("warn", "No highlights yet", "highlight", "Add") : t === n ? row("ok", n === 1 ? "The highlight has a time" : "All " + n + " highlights have a time") : row("warn", n - t + " of " + n + " highlights have no time and will not show", "timing", "Set")) +
-      (noEnd ? row("warn", noEnd + (noEnd === 1 ? " highlight has" : " highlights have") + " no end, so " + (noEnd === 1 ? "it pops" : "they pop") + " in without a wipe", "noend", "Set") : "") +
       (!M || !q.length ? (M ? row("ok", "All " + what + " have a time") : "") : row("warn", q.length + " of " + M.units.length + " " + what + " have no time" + (M.mode === "focus" ? ", so the page skips them" : " and will not show"), "cue", "Set"));
     pickOn("#sizes", ex.resolution);
     qa("#sizes [data-v]").forEach((b) => { const d = Exporter.size(b.dataset.v, P.format); b.lastElementChild.textContent = d.width + " × " + d.height; });
@@ -1248,8 +1288,8 @@
     const w = b.dataset.go;
     if (w === "song") return pickSong();
     if (w === "cue") { Player.pause(); loose(); page = quiet()[0].i; redraw(); toast("Play the song and tap “" + unitName(page) + " starts here” at the right moment."); return; }
-    if (w === "timing" || w === "noend") {
-      const h = order().find((x) => (w === "timing" ? !Stage.timed(x) : Stage.timed(x) && !x.animDuration));
+    if (w === "timing") {
+      const h = order().find((x) => !Stage.timed(x));
       setTab("timing");
       if (h) select(h.id);
       return;
@@ -1319,10 +1359,11 @@
 
   // ================= tabs and keys =================
   function setTab(t) {
+    ColorPick.close();
     tab = t;
     qa("[data-tab]").forEach((b) => { const on = b.dataset.tab === t; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); });
     qa("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== t; if (!p.hidden) p.scrollTop = 0; });
-    if (t === "highlight") toolHint();
+    if (t === "highlight") { toolHint(); usedUI(); }
     if (t === "timing") timingUI();
     if (t === "style") fillStyle();
     if (t === "export") exportUI();
@@ -1357,5 +1398,9 @@
   web.href = StyleKit.FONTS_URL;
   web.onload = () => { if (P) StyleKit.ensureFont(P.settings).then(redraw); };
   document.head.appendChild(web);
-  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(() => {});
+  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+    // the one from the time when the site was at /rhymes/. It holds no projects.
+    if (!location.pathname.startsWith("/rhymes/")) navigator.serviceWorker.getRegistrations().then((l) => l.forEach((r) => { if (new URL(r.scope).pathname === "/rhymes/") r.unregister(); })).catch(() => {});
+  }
 })();

@@ -88,7 +88,7 @@ const StyleKit = (() => {
   const fontString = (s, px) => fontOf(s.fontFamily).weight + " " + px + "px " + s.fontFamily;
   // resolves once the font can be drawn on a canvas
   function ensureFont(s) {
-    return document.fonts && document.fonts.load ? document.fonts.load(fontString(s, 40), "Aa").catch(() => {}) : Promise.resolve();
+    return document.fonts && document.fonts.load ? Promise.all([document.fonts.load(fontString(s, 40), "Aa"), document.fonts.load('600 40px "Jost UI"')]).catch(() => {}) : Promise.resolve();
   }
 
   // ---- highlights and underlines ----
