@@ -8,14 +8,24 @@ const DEFAULT_SETTINGS = {
   textAlign: "left",
   lineHeight: 1.4,
   bg: Back.DEFAULT,
+  textEdge: 0, textEdgeColor: "#ffffff", textShadow: 0, textShadowColor: "#000000", letterGap: 0, textCase: "as",
+  textRest: 100, // how visible the words without a highlight are, in %
+  textOn: "same", textOnColor: "#ffffff", // the letters on a highlight: "same", "auto" (black or white) or "own"
+  wordFx: "none", wordBy: 100, // what a word does when its highlight comes, see anims.js
   hlStyle: "solid",
-  wipe: false, // false: a highlight pops in at its start. true: it wipes in from its start, for as long as its length
+  hlOpacity: 100, hlRound: 0, hlTall: 100, hlPad: 0, hlShift: 0, hlSlant: 0, hlGlow: 0, hlShadow: 0, hlEdge: 0, hlEdgeColor: "#ffffff", hlBlend: "normal",
+  ulThick: 100, ulShift: 0,
+  anim: "wipe", // how a highlight comes in, see anims.js. "none": it is there at once
+  wipe: true, // anim is not "none". Kept for project files: the creator's own editor and older versions of this one read it
+  animEase: "even", animPart: 100, // the animation takes this much of the length of its highlight, in %
+  after: "stay", afterWait: 1, afterDim: 30, // when a highlight is over: "stay", "dim" (to afterDim %) or "leave", after afterWait seconds
   wipeLen: 0.5, // the length a highlight begins with, in seconds
   motion: "scroll", // see motion.js
   ease: false, // keyframes: false = one steady speed, true = starts and stops softly
   slideLines: 4, slideTrans: "rise", slideDur: 0.5, lineDim: 45,
 };
 
+const STYLE_KEYS = Object.keys(DEFAULT_SETTINGS); // everything a saved style holds
 const Store = (() => {
   const KEY = "ihh_projects", DB = "ihh-highlighted", SONGS = "songs";
   const uid = () => "ihh_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -69,6 +79,17 @@ const Store = (() => {
     run("readwrite", (s) => { s.delete(id + PHOTO); return s.delete(id); }).catch(() => {});
   }
 
+  // the simple settings: [smallest, largest], [the words that are allowed], or a color
+  const RANGES = { textEdge: [0, 100], textShadow: [0, 100], letterGap: [-5, 40], textRest: [5, 100], wordBy: [20, 250], hlOpacity: [5, 100], hlRound: [0, 100], hlTall: [20, 160], hlPad: [0, 40], hlShift: [-60, 60], hlSlant: [-30, 30], hlGlow: [0, 100], hlShadow: [0, 100], hlEdge: [0, 100], ulThick: [30, 400], ulShift: [-90, 40], animPart: [10, 100], afterWait: [0, 20], afterDim: [5, 90] };
+  const WORDS = { textCase: ["as", "upper", "lower"], textOn: ["same", "auto", "own"], hlBlend: ["normal", "multiply", "screen", "overlay", "difference"], after: ["stay", "dim", "leave"] };
+  const HEXES = ["textEdgeColor", "textShadowColor", "textOnColor", "hlEdgeColor"];
+  // How the highlights come in. Projects from before this could be chosen: "wipe" was on or off.
+  function animOf(old) {
+    if (Anims.has(old.anim)) return old.anim;
+    if (typeof old.wipe === "boolean") return old.wipe ? "wipe" : "none";
+    return old.hlAnim ? (old.hlAnim === "wipe" ? "wipe" : "none") : DEFAULT_SETTINGS.anim;
+  }
+
   // A project with every value checked. Also used for files from other people, so nothing unknown gets in.
   function clean(p) {
     if (!p || typeof p !== "object") return null;
@@ -83,13 +104,17 @@ const Store = (() => {
       lineHeight: num(+s.lineHeight, 0.9, 2.6, d.lineHeight),
       bg: Back.clean(old.bg || outsideBack(old)),
       hlStyle: StyleKit.HL_STYLES.some((h) => h.id === s.hlStyle) ? s.hlStyle : d.hlStyle,
-      wipe: !!s.wipe,
+      anim: animOf(old), wipe: animOf(old) !== "none",
+      animEase: one(Anims.EASES, s.animEase, d.animEase), wordFx: one(Anims.WORDS, s.wordFx, d.wordFx),
       wipeLen: num(+s.wipeLen, 0.05, 60, d.wipeLen),
       motion: one(Motion.MODES, ({ reveal: "lines", follow: "focus" })[s.motion] || s.motion, d.motion),
       ease: !!s.ease,
       slideLines: Math.round(num(+s.slideLines, 1, 12, d.slideLines)), slideTrans: one(Motion.TRANS, s.slideTrans, d.slideTrans),
       slideDur: num(+s.slideDur, 0.1, 2, d.slideDur), lineDim: num(+s.lineDim, 0, 90, d.lineDim),
     };
+    Object.keys(RANGES).forEach((k) => (settings[k] = num(+s[k], RANGES[k][0], RANGES[k][1], d[k])));
+    Object.keys(WORDS).forEach((k) => (settings[k] = WORDS[k].includes(s[k]) ? s[k] : d[k]));
+    HEXES.forEach((k) => (settings[k] = hex(s[k], d[k])));
     const highlights = [];
     (Array.isArray(p.highlights) ? p.highlights : []).forEach((h) => {
       if (!h || typeof h !== "object") return;
@@ -98,6 +123,7 @@ const Store = (() => {
         const o = { id: uid(), type: h.type === "underline" ? "underline" : "highlight", startIdx: x, endIdx: y, color: hex(h.color, "#FF007F") };
         const at = num(h.startTime, 0, 36000, null), len = num(h.animDuration, 0.01, 600, null);
         if (at !== null) { o.startTime = at; if (len !== null) o.animDuration = len; }
+        if (Anims.has(h.fx)) o.fx = h.fx; // an animation of its own
         highlights.push(o);
       });
     });
@@ -240,10 +266,10 @@ const Store = (() => {
     return {
       id: p.id, title: p.title, lyrics: p.lyrics, format: p.format, mark: p.mark, madeWith: BRAND.name, credit: credit || "",
       settings: Object.assign({}, s, {
-        bgColor, bgImage, bgImageEffect: "plain", marginLeftPercent: s.margin, marginRightPercent: s.margin, textStyle: "flat",
+        hlStyle: ["marker", "glass", "doodle"].includes(s.hlStyle) ? s.hlStyle : "solid", bgColor, bgImage, bgImageEffect: "plain", marginLeftPercent: s.margin, marginRightPercent: s.margin, textStyle: "flat",
         hlAnim: s.wipe ? "wipe" : "none", hlAnimBy: "length", hlAnimLen: s.wipeLen, hlSmooth: false, motion: ({ lines: "reveal", focus: "follow" })[s.motion] || s.motion, lineDim: s.motion === "slides" ? 0 : s.lineDim,
       }),
-      highlights: p.highlights.map((h) => Object.assign({}, h, { anim: s.wipe ? "wipe" : "none", timestamp: h.startTime || 0 }, Stage.timed(h) ? { animDuration: Stage.long(h) } : null)),
+      highlights: p.highlights.map((h) => Object.assign({}, h, { anim: (h.fx || s.anim) !== "none" ? "wipe" : "none", timestamp: h.startTime || 0 }, Stage.timed(h) ? { animDuration: Stage.long(h) } : null)),
       keyframes: (p.points.some((k) => k.time <= p.trimStart + Stage.NEAR) ? [] : [{ time: p.trimStart, down: 0 }]).concat(p.points).map((k, i) => ({ id: "kf_" + i, time: k.time, scrollY: (Stage.yOf(k, L) + shift) })),
       slides: p.cuts ? { cuts: p.cuts.map(line).filter(Boolean).map((l) => ({ i: l.n, text: l.text })) } : null,
       wordTimings: (s.motion === "scroll" ? [] : p.cues).reduce((o, c) => Object.assign(o, { [c.at]: c.time }), {}),
@@ -314,5 +340,5 @@ const Store = (() => {
     setTimeout(() => URL.revokeObjectURL(u), 60000);
   }
 
-  return { all, get, put, create, copy, remove, song, keepSong, photo, keepPhoto, picture, takeFontFile, loadFonts, usesFont, removeFont, toFile, fromFile, download, safeName, uid };
+  return { all, get, put, create, clean, copy, remove, song, keepSong, photo, keepPhoto, picture, takeFontFile, loadFonts, usesFont, removeFont, toFile, fromFile, download, safeName, uid };
 })();

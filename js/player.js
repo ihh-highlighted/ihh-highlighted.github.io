@@ -4,6 +4,7 @@
 const Player = (() => {
   let ctx = null, buffer = null, source = null, at = 0, since = 0, playing = false, timer = 0, token = 0;
   let from = 0, to = 0; // the part of the song that is used
+  let rate = 1; // the speed while the times are being set. Slower also sounds lower
   let still = 0; // no song: where the silent clock ends, in seconds (0 = there is a song, or nothing is open)
   const watchers = [];
   const tell = () => watchers.forEach((f) => { try { f(); } catch (e) { console.error(e); } });
@@ -25,10 +26,11 @@ const Player = (() => {
     if (!buffer) return;
     source = ctx.createBufferSource();
     source.buffer = buffer;
+    source.playbackRate.value = rate;
     source.connect(ctx.destination);
     source.start(0, t);
   }
-  const time = () => Math.min(end(), Math.max(0, at + (playing ? clock() - since : 0)));
+  const time = () => Math.min(end(), Math.max(0, at + (playing ? (clock() - since) * rate : 0)));
 
   function halt(t) {
     playing = false;
@@ -57,6 +59,38 @@ const Player = (() => {
     if (playing) start(t); else at = t;
     tell();
   }
+  function speed(v) {
+    const t = time();
+    rate = v;
+    if (playing) start(t);
+    tell();
+  }
+  // Goes to t and lets a short piece of the song sound there: while a finger moves the timeline.
+  let bit = 0;
+  function scrub(t) {
+    if (!end()) return;
+    if (playing) halt(time());
+    at = Math.min(to, Math.max(from, t));
+    if (buffer) {
+      if (context().state === "suspended") ctx.resume();
+      const now = ctx.currentTime, d = 0.12;
+      if (now - bit > 0.05 && at < to - 0.02) {
+        const s = ctx.createBufferSource(), g = ctx.createGain();
+        bit = now;
+        g.gain.setValueAtTime(0, now); g.gain.linearRampToValueAtTime(0.9, now + 0.015); g.gain.setValueAtTime(0.9, now + d - 0.045); g.gain.linearRampToValueAtTime(0, now + d);
+        s.buffer = buffer; s.connect(g); g.connect(ctx.destination);
+        s.start(now, at, d + 0.02);
+        s.onended = () => g.disconnect();
+      }
+    }
+    tell();
+  }
+  // What is being heard right now: a phone needs a moment to get the sound out, with Bluetooth a long one.
+  const heard = () => {
+    if (!playing || !buffer) return time();
+    const late = Math.min(0.4, Math.max(0, ctx.outputLatency || ctx.baseLatency || 0));
+    return Math.max(from, time() - late * rate);
+  };
   function trim(a, b) {
     if (!buffer) return;
     const d = buffer.duration;
@@ -98,10 +132,12 @@ const Player = (() => {
   }
 
   const api = {
-    file: null, load, unload, silence, play, pause, seek, trim,
+    file: null, load, unload, silence, play, pause, seek, trim, scrub, speed,
     toggle: () => (playing ? pause() : play()),
     watch: (f) => watchers.push(f),
     get time() { return time(); },
+    get heard() { return heard(); },
+    get rate() { return rate; },
     get playing() { return playing; },
     get ready() { return end() > 0; }, // it can play
     get silent() { return !buffer && still > 0; }, // but there is no song

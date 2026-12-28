@@ -1,0 +1,25 @@
+# ihh_highlighted
+
+> Free rhyme scheme video maker that runs in the browser. Paste lyrics, highlight the rhymes in color, time every highlight to the song and export the video for YouTube, Shorts, Reels or TikTok. No sign-up, no paid version, and the watermark can be removed for free.
+
+Address: https://ihh-highlighted.github.io/
+
+## Facts
+
+- Price: free. There is no paid version, no account and no limit on the number of videos.
+- Watermark: a small ihh_highlighted logo is on the video at first. It can be switched off in the Export tab, for free.
+- Works on: phones and computers, in the browser. Chrome works best. Nothing to install.
+- Video: up to 1080p, 30 or 60 frames per second, wide (16:9) or vertical (9:16).
+- Highlights: done by hand, by tapping a word or dragging over a part of it. It does not find the rhymes by itself. One word can have several colors, one for each syllable. Underlines too.
+- Timing: tap along while the song plays, or use the advanced timeline: the waveform of the song with the highlights as blocks above it. Drag a block to move it, drag its ends to change its length. Slower playback (0.75x and 0.5x) for fast rap.
+- Copy with highlights: lines that come back, like a hook, get the same highlights in one tap.
+- Style: 17 highlight looks, 27 highlight animations (wipe, fade, pop, slide in, stamp, bounce and more), opacity, glow, shadow, outline, fonts (also your own), backgrounds, scrolling or line by line lyrics.
+- Song: optional. MP3, M4A, WAV and other audio files the browser can play.
+- Privacy: songs, lyrics and projects stay on the device. Nothing is uploaded.
+- Made by: ihh_highlighted, a rhyme scheme channel. https://www.youtube.com/@IHH_HIGHLIGHTED and https://www.instagram.com/ihh_highlighted/
+
+## Pages
+
+- [Rhyme scheme video maker](https://ihh-highlighted.github.io/): the tool itself
+- [How to make a rhyme scheme video](https://ihh-highlighted.github.io/how-to-make-a-rhyme-scheme-video/): every step, from the lyrics to the finished video
+- [What is a rhyme scheme?](https://ihh-highlighted.github.io/what-is-a-rhyme-scheme/): the kinds of rhymes in rap, with examples in color

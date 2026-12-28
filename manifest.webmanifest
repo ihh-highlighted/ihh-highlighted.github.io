@@ -1,7 +1,7 @@
 {
   "name": "ihh_highlighted",
   "short_name": "ihh_highlighted",
-  "description": "Rhyme scheme maker: highlight rhymes and export the video",
+  "description": "Rhyme scheme video maker: highlight rhymes, time them to the song and export the video",
   "id": "./",
   "start_url": "./index.html",
   "scope": "./",

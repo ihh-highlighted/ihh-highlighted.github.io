@@ -93,7 +93,10 @@ const StyleKit = (() => {
 
   // ---- highlights and underlines ----
   let solid = 1; // how see-through the slide is that is being drawn
-  const HL_STYLES = [{ id: "solid", label: "Solid" }, { id: "marker", label: "Marker" }, { id: "glass", label: "Glass" }, { id: "doodle", label: "Doodle" }];
+  const HL_STYLES = [
+    ["solid", "Solid"], ["marker", "Marker"], ["glass", "Glass"], ["doodle", "Doodle"], ["pill", "Pill"], ["gradient", "Fade over"], ["outline", "Outline"], ["neon", "Neon"],
+    ["low", "Half"], ["brush", "Brush"], ["block", "3D block"], ["tape", "Tape"], ["stripes", "Stripes"], ["dots", "Dots"], ["circle", "Circled"], ["corners", "Corners"], ["soft", "Soft"],
+  ].map(([id, label]) => ({ id, label }));
 
   // Real highlighter pen: translucent, slightly uneven edges, chisel-tip ends
   function markerShape(ctx, x1, x2, y, h, color, rand) {
@@ -226,17 +229,149 @@ const StyleKit = (() => {
     ctx.restore();
   }
 
-  // line = layout line (needs highlightTop/Height, underlineTop/Height)
-  function drawAnnotation(ctx, type, color, x1, x2, line, style, seed) {
-    const w = x2 - x1;
-    if (w <= 0) return;
+  // a shape that is only there as its shadow: for the glow and the shadow under any look
+  function shadowOf(ctx, color, blur, dy, path) {
+    const m = ctx.getTransform(), k = Math.hypot(m.a, m.b), far = ctx.canvas.width * 2 + 4000;
+    ctx.save();
+    ctx.setTransform(m.a, m.b, m.c, m.d, m.e - far, m.f);
+    ctx.shadowColor = color; ctx.shadowBlur = blur * k; ctx.shadowOffsetX = far; ctx.shadowOffsetY = dy * k;
+    ctx.fillStyle = "#000000";
+    path();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // The other looks. r: the round corners in pixels, u: it is an underline
+  const LOOKS = {
+    pill(ctx, x, y, w, h, c) { ctx.fillStyle = c; roundRectPath(ctx, x, y, w, h, h / 2); ctx.fill(); },
+    gradient(ctx, x, y, w, h, c, r) {
+      const g = ctx.createLinearGradient(x, 0, x + w, 0);
+      g.addColorStop(0, rgba(c, 1)); g.addColorStop(0.55, rgba(c, 0.86)); g.addColorStop(1, rgba(c, 0.14));
+      ctx.fillStyle = g; roundRectPath(ctx, x, y, w, h, r); ctx.fill();
+    },
+    outline(ctx, x, y, w, h, c, r, rand, u) {
+      const t = u ? h * 0.42 : h * 0.075;
+      ctx.strokeStyle = c; ctx.lineWidth = t; ctx.fillStyle = c;
+      if (u) { ctx.fillRect(x, y - t * 0.2, w, t); ctx.fillRect(x, y + h, w, t); return; }
+      ctx.globalAlpha = solid * 0.16; roundRectPath(ctx, x, y, w, h, r); ctx.fill();
+      ctx.globalAlpha = solid; roundRectPath(ctx, x + t / 2, y + t / 2, Math.max(1, w - t), h - t, Math.max(0, r - t / 2)); ctx.stroke();
+    },
+    neon(ctx, x, y, w, h, c, r, rand, u) {
+      const t = u ? h * 0.8 : h * 0.07, q = u ? h / 2 : Math.max(r, h * 0.16), path = () => (u ? roundRectPath(ctx, x, y, w, h, q) : roundRectPath(ctx, x + t / 2, y + t / 2, Math.max(1, w - t), h - t, q));
+      const glow = u ? h * 3 : h * 0.34;
+      ctx.globalAlpha = solid * (u ? 0.8 : 0.42);
+      shadowOf(ctx, c, glow, 0, path);
+      ctx.globalAlpha = solid * 0.2; ctx.fillStyle = c; path(); ctx.fill();
+      ctx.globalAlpha = solid;
+      if (u) { ctx.fillStyle = shade(c, 0.35); path(); ctx.fill(); return; }
+      ctx.lineWidth = t; ctx.strokeStyle = c; path(); ctx.stroke();
+      ctx.lineWidth = t * 0.4; ctx.strokeStyle = shade(c, 0.75); path(); ctx.stroke();
+    },
+    low(ctx, x, y, w, h, c, r, rand, u) { ctx.fillStyle = c; roundRectPath(ctx, x, u ? y - h * 0.6 : y + h * 0.56, w, u ? h * 2 : h * 0.44, u ? 0 : r * 0.44); ctx.fill(); },
+    brush(ctx, x, y, w, h, c, r, rand) {
+      const n = Math.max(5, Math.min(12, Math.round(h / 5))), t = h / n;
+      ctx.lineCap = "round"; ctx.strokeStyle = c;
+      for (let i = 0; i < n; i++) {
+        const yy = y + t * (i + 0.5), side = Math.sin((Math.PI * (i + 0.5)) / n), a = x + (1 - side) * h * 0.18 + (rand() - 0.5) * h * 0.22, b = x + w - (1 - side) * h * 0.14 + (rand() - 0.35) * h * 0.26;
+        ctx.globalAlpha = solid * (0.8 + rand() * 0.2); ctx.lineWidth = t * (1.1 + rand() * 0.5);
+        ctx.beginPath(); ctx.moveTo(a, yy); ctx.quadraticCurveTo((a + b) / 2, yy + (rand() - 0.5) * t * 1.4, Math.max(a + 1, b), yy + (rand() - 0.5) * t * 0.6); ctx.stroke();
+      }
+    },
+    block(ctx, x, y, w, h, c, r, rand, u) {
+      const d = u ? h * 0.7 : h * 0.12;
+      ctx.fillStyle = shade(c, -0.45); for (let i = 3; i >= 1; i--) { roundRectPath(ctx, x + (d * i) / 3, y + (d * i) / 3, w, h, r); ctx.fill(); }
+      ctx.fillStyle = c; roundRectPath(ctx, x, y, w, h, r); ctx.fill();
+    },
+    tape(ctx, x, y, w, h, c, r, rand, u) {
+      const n = u ? 2 : 6, d = u ? h * 0.3 : h * 0.07, hh = u ? h * 1.8 : h, y0 = u ? y - h * 0.4 : y;
+      ctx.beginPath(); ctx.moveTo(x, y0);
+      for (let i = 0; i <= n; i++) ctx.lineTo(x + w + (i % 2 ? d : -d * 0.3), y0 + (hh * i) / n);
+      for (let i = n; i >= 0; i--) ctx.lineTo(x + (i % 2 ? -d : d * 0.3), y0 + (hh * i) / n);
+      ctx.closePath(); ctx.fillStyle = c; ctx.globalAlpha = solid * 0.78; ctx.fill();
+      ctx.clip(); ctx.globalAlpha = solid * 0.2; ctx.fillStyle = "#ffffff"; ctx.fillRect(x - d, y0, w + d * 2, hh * 0.18); ctx.fillStyle = "#000000"; ctx.globalAlpha = solid * 0.1; ctx.fillRect(x - d, y0 + hh * 0.86, w + d * 2, hh * 0.14);
+    },
+    stripes(ctx, x, y, w, h, c, r, rand, u) {
+      if (u) { ctx.fillStyle = c; for (let p = x; p < x + w; p += h * 3.2) ctx.fillRect(p, y, Math.min(h * 2, x + w - p), h); return; }
+      roundRectPath(ctx, x, y, w, h, r); ctx.clip();
+      ctx.globalAlpha = solid * 0.45; ctx.fillStyle = c; ctx.fillRect(x, y, w, h);
+      ctx.globalAlpha = solid; ctx.strokeStyle = c; const s = h * 0.24; ctx.lineWidth = s * 0.52;
+      ctx.beginPath(); for (let p = x - h; p < x + w + s; p += s) { ctx.moveTo(p, y + h + 1); ctx.lineTo(p + h, y - 1); } ctx.stroke();
+    },
+    dots(ctx, x, y, w, h, c, r, rand, u) {
+      ctx.fillStyle = c; ctx.beginPath();
+      if (u) { for (let p = x + h * 0.8; p < x + w; p += h * 2.4) { ctx.moveTo(p + h * 0.8, y + h / 2); ctx.arc(p, y + h / 2, h * 0.8, 0, 7); } ctx.fill(); return; }
+      ctx.save(); roundRectPath(ctx, x, y, w, h, r); ctx.clip();
+      ctx.globalAlpha = solid * 0.3; ctx.fillRect(x, y, w, h); ctx.globalAlpha = solid; ctx.beginPath();
+      const s = h * 0.19; for (let j = 0; j * s * 0.87 < h + s; j++) for (let p = x + (j % 2 ? s / 2 : 0); p < x + w + s; p += s) { ctx.moveTo(p + s * 0.4, y + j * s * 0.87); ctx.arc(p, y + j * s * 0.87, s * 0.4, 0, 7); }
+      ctx.fill(); ctx.restore();
+    },
+    circle(ctx, x, y, w, h, c, r, rand, u) {
+      ctx.strokeStyle = c; ctx.lineCap = "round";
+      if (u) { ctx.lineWidth = h; ctx.beginPath(); ctx.moveTo(x, y + h); ctx.quadraticCurveTo(x + w * 0.5, y - h * 1.6, x + w, y + h * 0.4); ctx.quadraticCurveTo(x + w * 0.55, y + h * 0.2, x + w * 0.22, y + h * 2.2); ctx.stroke(); return; }
+      ctx.lineWidth = Math.max(2, h * 0.07);
+      const rx = w / 2 + h * 0.13, ry = h * 0.6, cx = x + w / 2, cy = y + h / 2, a0 = -2.3 + rand() * 0.4;
+      for (let k = 0; k < 2; k++) {
+        ctx.globalAlpha = solid * (k ? 0.65 : 1);
+        ctx.beginPath(); ctx.ellipse(cx + (rand() - 0.5) * h * 0.08, cy + (rand() - 0.5) * h * 0.07, rx * (1 + (rand() - 0.5) * 0.04), ry * (1 + (rand() - 0.5) * 0.1), (rand() - 0.5) * 0.05, a0, a0 + Math.PI * (k ? 1.86 : 2.06)); ctx.stroke();
+      }
+    },
+    corners(ctx, x, y, w, h, c, r, rand, u) {
+      const t = u ? h : h * 0.085, k = Math.min(w * 0.4, h * 0.3);
+      ctx.fillStyle = c;
+      if (u) { ctx.fillRect(x, y, w, h); ctx.fillRect(x, y - h * 1.6, h, h * 2); ctx.fillRect(x + w - h, y - h * 1.6, h, h * 2); return; }
+      ctx.globalAlpha = solid * 0.18; ctx.fillRect(x, y, w, h); ctx.globalAlpha = solid;
+      [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]].forEach(([px, py, sx, sy]) => { ctx.fillRect(px, py, k * sx, t * sy); ctx.fillRect(px, py, t * sx, k * sy); });
+    },
+    soft(ctx, x, y, w, h, c, r, rand, u) {
+      const s = u ? h : h * 0.12;
+      shadowOf(ctx, c, s * 2.6, 0, () => roundRectPath(ctx, x + s * 0.4, y + s * 0.4, Math.max(1, w - s * 0.8), h - s * 0.8, Math.max(r, s)));
+      ctx.globalAlpha = solid * 0.5; ctx.fillStyle = c; roundRectPath(ctx, x + s, y + s * 0.9, Math.max(1, w - s * 2), Math.max(1, h - s * 1.8), Math.max(r, s)); ctx.fill();
+    },
+  };
+
+  // The sliders of Style > Highlight and underline, as numbers for a letter size. null = nothing was changed
+  function extras(s, fs) {
+    if (s.hlTall === 100 && !s.hlShift && !s.hlPad && !s.hlRound && !s.hlGlow && !s.hlShadow && !s.hlEdge && !s.hlSlant && s.ulThick === 100 && !s.ulShift) return null;
+    return { tall: s.hlTall / 100, shift: s.hlShift / 100, pad: (s.hlPad / 100) * fs, round: s.hlRound / 100, glow: s.hlGlow / 100, shadow: s.hlShadow / 100, edge: s.hlEdge / 100, edgeColor: s.hlEdgeColor, slant: s.hlSlant, thick: s.ulThick / 100, ulShift: s.ulShift / 100 };
+  }
+  // how far something is drawn outside its box, so no animation cuts it off
+  const reach = (o, h, style) => (o ? o.pad + h * (0.9 * o.glow + 0.35 * o.shadow + 0.1 * o.edge + Math.abs(o.slant) * 0.01 + Math.max(0, o.tall - 1) / 2) : 0) + ({ neon: 0.5, circle: 0.25, soft: 0.3, block: 0.14, brush: 0.18, tape: 0.08 }[style] || 0) * h;
+  // where a mark is: the box of the letters x1 .. x2 with the sliders on it
+  function boxOf(type, x1, x2, line, o) {
     const isU = type === "underline";
-    const top = isU ? line.underlineTop : line.highlightTop;
-    const h = isU ? line.underlineHeight : line.highlightHeight;
+    let top = isU ? line.underlineTop : line.highlightTop, h = isU ? line.underlineHeight : line.highlightHeight;
+    if (o) {
+      if (isU) { const t = Math.max(1, h * o.thick); top += (h - t) / 2 + o.ulShift * line.highlightHeight; h = t; } else { const t = h * o.tall; top += (h - t) / 2 + o.shift * h; h = t; }
+      x1 -= o.pad; x2 += o.pad;
+    }
+    return { x1, x2, top, h };
+  }
+
+  // line = layout line (needs highlightTop/Height, underlineTop/Height). o = extras()
+  function drawAnnotation(ctx, type, color, x1, x2, line, style, seed, o) {
+    if (x2 - x1 <= 0) return;
+    const isU = type === "underline", box = boxOf(type, x1, x2, line, o), top = box.top, h = box.h;
+    x1 = box.x1; x2 = box.x2;
+    const w = x2 - x1, round = o ? (o.round * h) / 2 : 0;
     const rand = mulberry32((seed | 0) + 17);
 
     solid = ctx.globalAlpha;
     ctx.save();
+    if (o) {
+      if (o.slant && !isU) ctx.transform(1, 0, -Math.tan((o.slant * Math.PI) / 180), 1, Math.tan((o.slant * Math.PI) / 180) * (top + h / 2), 0);
+      const big = isU ? line.highlightHeight * 0.3 : h;
+      // i: how much smaller
+      const path = (i) => {
+        const y = style === "low" && !isU ? top + h * 0.56 : top, hh = style === "low" && !isU ? h * 0.44 : h;
+        if (style === "circle" && !isU) { ctx.beginPath(); ctx.ellipse(x1 + w / 2, top + h / 2, w / 2 + h * 0.13 - i, h * 0.6 - i, 0, 0, Math.PI * 2); } else roundRectPath(ctx, x1 + i, y + i, Math.max(0.5, w - i * 2), Math.max(0.5, hh - i * 2), style === "pill" ? h / 2 : style === "glass" ? h * 0.3 : round);
+      };
+      ctx.save();
+      // under a look that can be seen through there is no shadow, only around it
+      if (solid < 0.99 || !["solid", "pill", "block", "low"].includes(style)) { path(style === "solid" || style === "pill" ? 0.6 : 0); const far = line.highlightHeight * 6; ctx.rect(x1 - far, top - far, w + far * 2, h + far * 2); ctx.clip("evenodd"); }
+      if (o.shadow) { ctx.globalAlpha = solid * Math.min(1, 0.35 + o.shadow * 0.5); shadowOf(ctx, "#000000", big * 0.3 * o.shadow, big * 0.16 * o.shadow, () => path(0)); }
+      if (o.glow) { ctx.globalAlpha = solid; for (let i = 0; i < (o.glow > 0.5 ? 2 : 1); i++) shadowOf(ctx, color, big * 0.95 * o.glow, 0, () => path(0)); }
+      ctx.restore();
+    }
     switch (style) {
       case "marker": {
         const th = isU ? h * 2.4 : h;
@@ -247,7 +382,7 @@ const StyleKit = (() => {
       case "glass": {
         const th = isU ? h * 2.1 : h;
         const y0 = isU ? top + h / 2 - th / 2 : top;
-        glassShape(ctx, x1, x2, y0, th, color, isU ? 0.5 : 0.3);
+        glassShape(ctx, x1, x2, y0, th, color, isU ? 0.5 : o && o.round ? o.round / 2 : 0.3);
         break;
       }
       case "doodle":
@@ -255,11 +390,19 @@ const StyleKit = (() => {
         else doodleBox(ctx, x1, x2, top, h, color, rand);
         break;
       default:
+        if (LOOKS[style]) { ctx.save(); LOOKS[style](ctx, x1, top, w, h, color, round, rand, isU); ctx.restore(); break; }
         ctx.fillStyle = color;
-        ctx.fillRect(x1, top, w, h);
+        if (round) { roundRectPath(ctx, x1, top, w, h, round); ctx.fill(); } else ctx.fillRect(x1, top, w, h);
+    }
+    if (o && o.edge && !isU) {
+      const t = h * 0.14 * o.edge;
+      ctx.globalAlpha = solid; ctx.strokeStyle = o.edgeColor; ctx.lineWidth = t;
+      if (style === "pill" || round) { roundRectPath(ctx, x1, top, w, h, style === "pill" ? h / 2 : round); ctx.stroke(); } else ctx.strokeRect(x1, top, w, h);
     }
     ctx.restore();
   }
+  // black or white, whatever can be read on this color
+  const textOn = (c) => { const [r, g, b] = parseHex(c); return 0.299 * r + 0.587 * g + 0.114 * b > 140 ? "#000000" : "#ffffff"; };
 
   // small sample pictures for the Style tab
   function sampleHighlight(cv, id) {
@@ -273,6 +416,21 @@ const StyleKit = (() => {
     ctx.fillStyle = "#000000";
     ctx.fillText("Bars", x, base);
   }
+  // the small moving pictures of the animations. t: seconds
+  function sampleAnim(cv, id, t) {
+    const ctx = cv.getContext("2d"), w = cv.width, h = cv.height, fs = h * 0.52, base = h * 0.66, u = Math.min(1, Math.max(0, ((t % 1.9) - 0.25) / 0.75));
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = "#17171a";
+    ctx.fillRect(0, 0, w, h);
+    ctx.font = "bold " + fs + "px jost, sans-serif";
+    ctx.textAlign = "left";
+    const say = w < h * 1.3 ? "Aa" : "Bars", tw = ctx.measureText(say).width, x = (w - tw) / 2, line = { highlightTop: base - fs * 0.78, highlightHeight: fs * 0.94, underlineTop: base + 3, underlineHeight: 3 };
+    const b = { x1: x - 3, x2: x + tw + 3, mid: base - fs * 0.3, top: line.highlightTop, bottom: line.highlightTop + line.highlightHeight, lh: fs * 1.3, out: 0, edges: [0, 0.27, 0.52, 0.72, 1].map((k) => x + tw * k + (k === 1 ? 3 : 0)), color: "#ff2d8d", seed: 5 };
+    if (id === "none" ? t % 1.9 > 0.5 : u > 0) Anims.run(ctx, id, id === "none" ? 1 : u, b, () => drawAnnotation(ctx, "highlight", "#ff2d8d", b.x1, b.x2, line, "solid", 7));
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(say, x, base);
+  }
 
-  return { FONTS_URL, HL_STYLES, fonts, fontsAt, isFont, ownId, fontOf, addFont, dropFont, fontString, ensureFont, drawAnnotation, sampleHighlight };
+  return { FONTS_URL, HL_STYLES, fonts, fontsAt, isFont, ownId, fontOf, addFont, dropFont, fontString, ensureFont, drawAnnotation, extras, reach, boxOf, textOn, sampleHighlight, sampleAnim };
 })();

@@ -10,7 +10,7 @@ const Stage = (() => {
   const widths = new Map();
   let fontsAt = 0;
   function width(ctx, str) {
-    const key = ctx.font + "\u0000" + str;
+    const key = ctx.font + (ctx.letterSpacing || "") + "\u0000" + str;
     let w = widths.get(key);
     if (w === undefined) {
       if (widths.size > 20000) widths.clear();
@@ -18,6 +18,16 @@ const Stage = (() => {
       widths.set(key, w);
     }
     return w;
+  }
+
+  // space between the letters, where the browser can do it
+  const gap = (ctx, s, fs) => { ctx.letterSpacing = s.letterGap ? ((s.letterGap / 100) * fs).toFixed(2) + "px" : "0px"; };
+  // All big or all small letters. Every letter stays one letter, or the highlights would move.
+  function cased(t, how) {
+    if (how === "as") return t;
+    let out = "";
+    for (const c of t.split("")) { const d = how === "upper" ? c.toUpperCase() : c.toLowerCase(); out += d.length === 1 ? d : c; }
+    return out;
   }
 
   // Middle of the first line: lyrics that fit on one screen sit in the centre, longer ones start near the top.
@@ -29,14 +39,15 @@ const Stage = (() => {
   const kept = [];
   function layout(ctx, w, h, p) {
     if (fontsAt !== StyleKit.fontsAt()) { fontsAt = StyleKit.fontsAt(); widths.clear(); }
-    const s = p.settings, z = sizes(p), key = [w, h, s.fontFamily, z.size, z.margin, s.textAlign, s.lineHeight, fontsAt].join("|");
+    const s = p.settings, z = sizes(p), key = [w, h, s.fontFamily, z.size, z.margin, s.textAlign, s.lineHeight, s.letterGap, s.textCase, fontsAt].join("|");
     const old = kept.find((q) => q.key === key && q.text === p.lyrics);
     if (old) return old.L;
     const k = w / dims(p)[0], fs = z.size * k, left = w * (z.margin / 100), room = w - left * 2, rows = [], lines = [];
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.font = StyleKit.fontString(s, fs);
+    gap(ctx, s, fs);
     let pos = 0;
-    p.lyrics.split("\n").forEach((raw, n) => {
+    cased(p.lyrics, s.textCase).split("\n").forEach((raw, n) => {
       let line = "", from = pos;
       const a = rows.length;
       raw.split(" ").forEach((word) => {
@@ -70,6 +81,7 @@ const Stage = (() => {
       l.rows = done.slice(l.a, l.b);
       l.top = first + (l.a - 0.5) * lh; l.bottom = first + (l.b - 0.5) * lh; l.y = (l.top + l.bottom) / 2;
     });
+    ctx.letterSpacing = "0px";
     const L = { rows: done, lines, first, lh, fs, k, w, h, anchor: s.textAlign === "left" ? left : s.textAlign === "right" ? w - left : w / 2 };
     kept.unshift({ key, text: p.lyrics, L });
     kept.length = Math.min(kept.length, 5);
@@ -120,30 +132,114 @@ const Stage = (() => {
   // ---- highlights ----
   const timed = (h) => typeof h.startTime === "number";
   const long = (h) => h.animDuration || DEFAULT_SETTINGS.wipeLen; // how long its wipe takes, in seconds
-  // How much of a highlight is there at time t: 0 .. 1. Only the times set by hand count.
+  const animOf = (h, s) => h.fx || s.anim;
+  // How far a highlight is at time t: { u: 0 .. 1 while it comes in, a: how visible it is }. Only the times set by hand count.
+  const GONE = { u: 0, a: 0 }, THERE = { u: 1, a: 1 };
   function shown(h, s, t) {
-    if (!timed(h) || t < h.startTime) return 0;
-    return s.wipe ? Math.min(1, (t - h.startTime) / long(h)) : 1;
+    if (!timed(h) || t < h.startTime) return GONE;
+    const len = long(h), u = animOf(h, s) === "none" ? 1 : Math.min(1, (t - h.startTime) / ((len * s.animPart) / 100));
+    if (s.after === "stay") return u < 1 ? { u: Anims.ease(s.animEase, u), a: 1 } : THERE;
+    const off = Math.min(1, Math.max(0, (t - h.startTime - len - s.afterWait) / 0.4)), a = s.after === "leave" ? 1 - off : 1 - off * (1 - s.afterDim / 100);
+    return a > 0.003 ? { u: Anims.ease(s.animEase, u), a } : GONE;
   }
-  function mark(ctx, rows, a, b, color, type, style, part) {
+  // Every piece of a highlight: its letters inside one word. f(row, word, x1, x2, seed, first letter, end)
+  function pieces(rows, a, b, f) {
     for (const l of rows) {
       if (b <= l.startIdx || a >= l.endIdx) continue;
       for (const w of l.words) {
         const x = Math.max(a, w.startIdx), y = Math.min(b, w.endIdx);
-        if (x >= y) continue;
-        const x1 = Math.round(l.xs[x - l.startIdx]), x2 = Math.round(l.xs[y - l.startIdx]), seed = a * 977 + x * 31 + y;
-        if (part < 1) {
-          const pad = l.height * 0.2; // some looks bleed a little to the left
-          ctx.save();
-          ctx.beginPath();
-          ctx.rect(x1 - pad, l.mid - l.height * 1.5, pad + (x2 - x1) * part, l.height * 3);
-          ctx.clip();
-        }
-        StyleKit.drawAnnotation(ctx, type, color, x1, x2, l, style, seed);
-        if (part < 1) ctx.restore();
+        if (x < y) f(l, w, Math.round(l.xs[x - l.startIdx]), Math.round(l.xs[y - l.startIdx]), a * 977 + x * 31 + y, x, y);
       }
     }
   }
+  // what an animation has to know about the box of a piece
+  const boxFor = (l, type, x1, x2, x, y, o, style, color, seed) => {
+    const q = StyleKit.boxOf(type, x1, x2, l, o);
+    return { x1, x2, mid: l.mid, lh: l.height, top: q.top, bottom: q.top + q.h, out: StyleKit.reach(o, l.highlightHeight, style), edges: l.xs.slice(x - l.startIdx, y - l.startIdx + 1), color, seed };
+  };
+  // o: the style sliders (StyleKit.extras), id: the animation, moves: words that jump right now
+  function mark(ctx, rows, a, b, color, type, style, u, id, o, moves) {
+    pieces(rows, a, b, (l, w, x1, x2, seed, x, y) => {
+      const m = moves && moves.get(w.startIdx), draw = () => StyleKit.drawAnnotation(ctx, type, color, x1, x2, l, style, seed, o);
+      if (m) { ctx.save(); jump(ctx, l, w, m); }
+      if (u < 1) Anims.run(ctx, id, u, boxFor(l, type, x1, x2, x, y, o, style, color, seed), draw); else draw();
+      if (m) ctx.restore();
+    });
+  }
+  // a word that jumps, grows, ...: everything on it moves along
+  function jump(ctx, l, w, m) {
+    const fs = l.highlightHeight / 0.86, cx = (l.xs[w.startIdx - l.startIdx] + l.xs[w.endIdx - l.startIdx]) / 2;
+    ctx.translate(cx + m[0] * fs, l.mid + m[1] * fs);
+    if (m[3]) ctx.rotate(m[3]);
+    ctx.scale(m[2], m[2]);
+    ctx.translate(-cx, -l.mid);
+  }
+  function jumping(p, t) {
+    const s = p.settings, out = new Map();
+    p.highlights.forEach((h) => {
+      if (!timed(h) || t < h.startTime) return;
+      const pose = Anims.wordPose(s.wordFx, (t - h.startTime) / Math.min(0.55, Math.max(0.22, long(h))), s.wordBy / 100);
+      if (pose) { let a = h.startIdx; while (a > 0 && !/\s/.test(p.lyrics[a - 1])) a--; out.set(a, pose); }
+    });
+    return out.size ? out : null;
+  }
+  function demoMoves(p, u) {
+    const pose = Anims.wordPose(p.settings.wordFx, u, p.settings.wordBy / 100), out = new Map();
+    if (pose) p.highlights.forEach((h) => { let a = h.startIdx; while (a > 0 && !/\s/.test(p.lyrics[a - 1])) a--; out.set(a, pose); });
+    return out.size ? out : null;
+  }
+  // The letters. marks: [{ h, u, a }], the highlights that are there right now
+  function letters(ctx, rows, s, L, marks, moves, o) {
+    const fs = L.fs, a = ctx.globalAlpha, edge = (s.textEdge / 100) * fs * 0.22, on = s.textOn !== "same";
+    ctx.font = StyleKit.fontString(s, fs);
+    gap(ctx, s, fs);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    const plain = !edge && !s.textShadow && !moves && s.textRest === 100 && !(on && marks.length);
+    const one = (l, q) => ctx.fillText(q.text, Math.round(l.xs[q.startIdx - l.startIdx]), l.base);
+    ctx.fillStyle = s.textColor;
+    if (plain) { rows.forEach((l) => l.words.forEach((q) => one(l, q))); ctx.letterSpacing = "0px"; return; }
+    rows.forEach((l) => l.words.forEach((q) => {
+      const mine = marks.filter((m) => m.u > 0 && m.h.startIdx < q.endIdx && m.h.endIdx > q.startIdx), m = moves && moves.get(q.startIdx), x = Math.round(l.xs[q.startIdx - l.startIdx]);
+      ctx.save();
+      ctx.lineJoin = "round";
+      if (m) jump(ctx, l, q, m);
+      ctx.globalAlpha = a * (s.textRest / 100 + (1 - s.textRest / 100) * mine.reduce((v, k) => Math.max(v, Math.min(1, k.u) * k.a), 0));
+      if (s.textShadow) {
+        const k = s.textShadow / 100, z = Anims.scaleOf(ctx), dark = s.textShadowColor === "#000000";
+        ctx.save();
+        ctx.shadowColor = s.textShadowColor; ctx.shadowBlur = fs * 0.5 * k * z; ctx.shadowOffsetY = dark ? fs * 0.07 * k * z : 0;
+        if (edge) { ctx.strokeStyle = s.textEdgeColor; ctx.lineWidth = edge; ctx.strokeText(q.text, x, l.base); } else { ctx.fillStyle = s.textColor; one(l, q); if (!dark) one(l, q); }
+        ctx.restore();
+      }
+      if (edge) { ctx.strokeStyle = s.textEdgeColor; ctx.lineWidth = edge; ctx.strokeText(q.text, x, l.base); }
+      const top = on ? mine.filter((k) => k.h.type === "highlight") : [];
+      const span = (k) => [l.xs[Math.max(k.h.startIdx, q.startIdx) - l.startIdx], l.xs[Math.min(k.h.endIdx, q.endIdx) - l.startIdx]];
+      const still = top.filter((k) => k.u >= 1 && k.a >= 1); // these letters are never drawn in the old color, so no edge of it is left
+      ctx.fillStyle = s.textColor;
+      if (still.length) {
+        ctx.save();
+        ctx.beginPath();
+        let at = x - fs;
+        still.map(span).sort((c, d) => c[0] - d[0]).forEach(([c, d]) => { if (c > at && c > x + 1) ctx.rect(at, l.mid - l.height * 2, c - at, l.height * 4); at = Math.max(at, d); });
+        if (at < l.xs[q.endIdx - l.startIdx] - 1) ctx.rect(at, l.mid - l.height * 2, l.xs[q.endIdx - l.startIdx] + fs - at, l.height * 4);
+        ctx.clip();
+        one(l, q);
+        ctx.restore();
+      } else one(l, q);
+      top.forEach((k) => {
+        const [c, d] = span(k), color = s.textOn === "own" ? s.textOnColor : StyleKit.textOn(k.h.color), first = k.h.startIdx <= q.startIdx, last = k.h.endIdx >= q.endIdx;
+        const draw = () => { ctx.save(); ctx.beginPath(); ctx.rect(first ? c - fs : c, l.mid - l.height * 2, (last ? d + fs : d) - (first ? c - fs : c), l.height * 4); ctx.clip(); ctx.fillStyle = color; one(l, q); ctx.restore(); };
+        const was = ctx.globalAlpha, i = Math.max(k.h.startIdx, q.startIdx), j = Math.min(k.h.endIdx, q.endIdx);
+        ctx.globalAlpha = was * k.a;
+        if (k.u >= 1) draw(); else Anims.run(ctx, animOf(k.h, s), k.u, boxFor(l, "highlight", c, d, i, j, o, s.hlStyle, k.h.color, k.h.startIdx * 977 + i * 31 + j), draw, true);
+        ctx.globalAlpha = was;
+      });
+      ctx.restore();
+    }));
+    ctx.letterSpacing = "0px";
+  }
+  const BLEND = { multiply: "multiply", screen: "screen", overlay: "overlay", difference: "difference" };
   function outline(ctx, rows, h, k) {
     rows.forEach((l) => l.words.forEach((w) => {
       const a = Math.max(h.startIdx, w.startIdx), b = Math.min(h.endIdx, w.endIdx);
@@ -181,6 +277,7 @@ const Stage = (() => {
   // Draws one picture. v: { p (project), t (song time), shift, size (moved or zoomed by hand and not saved yet), page (show this
   // slide or line whatever the time), show, selected, drag }
   //   real: with show "all", the lines still come in and dim as in the video
+  //   demo: 0 .. 1, every highlight that far into its animation (to show a new animation right after it was chosen)
   //   show "video": as in the video   "all": every highlight, whatever its time   "ghost": as in the video, the others faint
   // Returns the pieces that were drawn, so taps can be matched to words: [{ rows, z, x, y }], on the canvas at row * z + x|y.
   function draw(ctx, w, h, v) {
@@ -193,24 +290,28 @@ const Stage = (() => {
     const spots = [];
     if (p.lyrics.trim()) {
       const L = layout(ctx, w, h, p), sel = v.selected && p.highlights.find((m) => m.id === v.selected);
+      const marks = p.highlights.map((m) => Object.assign({ h: m }, v.demo != null ? { u: animOf(m, s) === "none" ? (v.demo > 0.15 ? 1 : 0) : Anims.ease(s.animEase, v.demo), a: 1 } : v.show === "all" ? THERE : shown(m, s, v.t)));
+      const moves = s.wordFx === "none" ? null : v.demo != null ? demoMoves(p, v.demo) : v.show === "all" ? null : jumping(p, v.t);
       const piece = (rows, z, x, y, a) => {
         ctx.setTransform(z, 0, 0, z, x, y);
         ctx.globalAlpha = a;
-        p.highlights.forEach((m) => {
-          const part = v.show === "all" ? 1 : shown(m, s, v.t);
-          if (v.show === "ghost" && part < 1) {
+        const o = StyleKit.extras(s, L.fs), a1 = (a * s.hlOpacity) / 100;
+        marks.forEach((k) => {
+          const m = k.h;
+          if (v.show === "ghost" && (k.u < 1 || k.a < 1)) {
             ctx.globalAlpha = 0.28 * a;
             mark(ctx, rows, m.startIdx, m.endIdx, m.color, m.type, "solid", 1);
-            ctx.globalAlpha = a;
           }
-          if (part > 0) mark(ctx, rows, m.startIdx, m.endIdx, m.color, m.type, s.hlStyle, part);
+          if (k.u <= 0) return;
+          ctx.globalAlpha = a1 * k.a;
+          if (BLEND[s.hlBlend]) ctx.globalCompositeOperation = BLEND[s.hlBlend];
+          mark(ctx, rows, m.startIdx, m.endIdx, m.color, m.type, s.hlStyle, k.u, animOf(m, s), o, moves);
+          ctx.globalCompositeOperation = "source-over";
         });
-        if (v.drag) v.drag.ranges.forEach(([b, e]) => mark(ctx, rows, b, e, v.drag.color, v.drag.type, s.hlStyle, 1));
-        ctx.font = StyleKit.fontString(s, L.fs);
-        ctx.textAlign = "left";
-        ctx.textBaseline = "alphabetic";
-        ctx.fillStyle = s.textColor;
-        rows.forEach((l) => l.words.forEach((q) => ctx.fillText(q.text, Math.round(l.xs[q.startIdx - l.startIdx]), l.base)));
+        ctx.globalAlpha = a1;
+        if (v.drag) v.drag.ranges.forEach(([b, e]) => mark(ctx, rows, b, e, v.drag.color, v.drag.type, s.hlStyle, 1, "none", o));
+        ctx.globalAlpha = a;
+        letters(ctx, rows, s, L, v.drag ? marks.concat(v.drag.ranges.map(([b, e]) => ({ h: { startIdx: b, endIdx: e, color: v.drag.color, type: v.drag.type }, u: 1, a: 1 }))) : marks, moves, o);
         if (sel) outline(ctx, rows, sel, L.k / z);
         if (a > 0.3) spots.push({ rows, z, x, y });
       };

@@ -148,7 +148,7 @@
 
   // ================= opening and closing a project =================
   function openProject(p) {
-    P = p; undo = []; redo = []; kfUndo = []; kfRedo = []; before = []; sel = null; drag = null; dirty = false;
+    P = p; undo = []; redo = []; kfUndo = []; kfRedo = []; before = []; sel = aim = null; lastAt = -1; moved = hold = null; stylesBefore = []; drag = null; dirty = false;
     loose();
     $("title").value = p.title;
     lyrics.value = p.lyrics;
@@ -180,6 +180,7 @@
     ColorPick.close();
     flush();
     Player.unload();
+    Player.speed(1);
     Back.setPhoto(null, null);
     P = null;
     typing(false);
@@ -190,6 +191,7 @@
   $("back").addEventListener("click", () => { if (history.state && history.state.ed) history.back(); else closeProject(); });
   window.addEventListener("popstate", () => {
     Popups.close();
+    CopyLines.close();
     if (P && !Exporter.busy) closeProject();
     else if (P) history.pushState({ ed: 1 }, ""); // a video is being made: stay here
   });
@@ -313,10 +315,11 @@
     if (!scrubbing) $("scrub").value = Player.length ? ((t - Player.from) / Player.length) * 1000 : 0;
     $("scrub").style.setProperty("--p", +$("scrub").value / 10 + "%");
     qa('[data-pane="timing"] .nowt').forEach((b) => (b.textContent = txt));
+    if (tab === "timing") { padUI(); if (adv()) Timeline.draw(); }
     if (tab === "trim") qa('[data-pane="trim"] .nowt').forEach((b) => (b.textContent = clockText(t)));
     deckUI();
   }
-  $("scrub").addEventListener("input", () => { scrubbing = true; loose(); Player.seek(Player.from + (+$("scrub").value / 1000) * Player.length); });
+  $("scrub").addEventListener("input", () => { scrubbing = true; loose(); const t = Player.from + (+$("scrub").value / 1000) * Player.length; if (tab === "timing" && !Player.playing) Player.scrub(t); else Player.seek(t); });
   $("scrub").addEventListener("change", () => { scrubbing = false; clock(); });
   $("play").addEventListener("click", () => { loose(); Player.toggle(); });
   qa("[data-skip]").forEach((b) => b.addEventListener("click", () => { loose(); Player.seek(Player.time + +b.dataset.skip); }));
@@ -336,13 +339,15 @@
   let raf = 0, last = 0;
   function loop(ts) {
     raf = Player.playing ? requestAnimationFrame(loop) : 0;
-    if (!isFull() && ts - last < 31) return;
+    if (hold) grow();
+    if (!isFull() && ts - last < 31) { if (adv()) Timeline.draw(); return; }
     last = ts;
     clock();
     paint();
   }
   Player.watch(() => {
     if (!P) return;
+    if (!Player.playing && hold && hold.playing) padUp(); // the song ended under the finger
     playerUI();
     if (tab === "export") exportUI();
     if (tab === "timing" && $("t-body").hidden === Player.ready) timingUI();
@@ -364,8 +369,8 @@
     requestAnimationFrame(() => {
       asked = false;
       if (!P) return;
-      const n = page !== null && plan() ? Math.min(page, plan().units.length - 1) : null;
-      spots = Stage.draw(ctx, cv.width, cv.height, { p: P, t: Player.time, shift, size, page: n, show: show(), real: tab === "style", selected: tab === "timing" && !Player.playing ? sel : null, drag: drag || (trial && tab === "highlight" ? { ranges: [[trial.startIdx, trial.endIdx]], color, type: kind() } : null) });
+      const n = page !== null && plan() ? Math.min(page, plan().units.length - 1) : null, u = demoU();
+      spots = Stage.draw(ctx, cv.width, cv.height, { p: P, t: Player.time, shift, size, page: n, show: show(), demo: u, real: tab === "style", selected: tab === "timing" && !Player.playing ? sel : null, drag: drag || (trial && tab === "highlight" ? { ranges: [[trial.startIdx, trial.endIdx]], color, type: kind() } : null) });
       if (!P.lyrics.trim()) {
         ctx.fillStyle = P.settings.textColor;
         ctx.textAlign = "center";
@@ -374,6 +379,7 @@
         ctx.fillText("Your lyrics show up here", cv.width / 2, cv.height / 2 + 10);
         ctx.globalAlpha = 1;
       }
+      if (u !== null) paint();
     });
   }
   function redraw() { // after anything that can change the lines or the keyframes
@@ -390,7 +396,7 @@
     const again = () => { Back.refresh(); if (P) paint(); };
     again();
     woke = [120, 500, 1500].map((ms) => setTimeout(again, ms));
-    if (all) woke.push(setTimeout(() => { samples(); mineSig = null; seen = 0; if (P) fillStyle(); }, 520)); // the small pictures in Style
+    if (all) woke.push(setTimeout(() => { samples(); mineSig = savedSig = null; seen = 0; if (P && adv()) Timeline.draw(); if (P) fillStyle(); }, 520)); // the small pictures in Style
   }
   document.addEventListener("visibilitychange", () => wake(true));
   window.addEventListener("pageshow", (e) => { if (e.persisted) wake(true); });
@@ -538,6 +544,7 @@
     if (sel && !P.highlights.some((h) => h.id === sel)) sel = null;
     save();
     if (tab === "timing") timingUI();
+    if (tab === "highlight") copyUI();
     undoUI();
     paint();
   }
@@ -751,7 +758,7 @@
       }
     } else if (q.mode === "scroll" && !q.moved && tab === "timing") {
       const p = at(e), m = Stage.marksAt(spots, P.highlights, p.x, p.y, fs());
-      if (m.length) { Player.pause(); select(m[m.length - 1].id, true); }
+      if (m.length) { const h = m[m.length - 1]; Player.pause(); if (mode === "advanced" && !Stage.timed(h)) { aim = h.id; sel = null; timingUI(); } else select(h.id, true); }
     } else if (q.mode === "scroll" && q.moved && P.settings.motion !== "scroll" && !off) {
       const dx = e.clientX - q.x0, dy = e.clientY - q.y0;
       if (Math.max(Math.abs(dx), Math.abs(dy)) > 30) goUnit((Math.abs(dx) > Math.abs(dy) ? dx : dy) < 0 ? 1 : -1);
@@ -762,8 +769,8 @@
   cv.addEventListener("pointercancel", (e) => up(e, true));
 
   // ================= lyrics =================
-  lyrics.addEventListener("input", () => {
-    const from = P.lyrics, to = lyrics.value, e = TextMap.diff(from, to, lyrics.selectionStart), move = (l) => TextMap.move(l, e, to);
+  function newText(to, cursor) { // -> what changed
+    const from = P.lyrics, e = TextMap.diff(from, to, cursor), move = (l) => TextMap.move(l, e, to);
     P.highlights = move(P.highlights);
     [undo, redo].forEach((st) => st.forEach((s, i) => (st[i] = JSON.stringify(move(JSON.parse(s)))))); // undo must not bring back old places
     // slide times, slide starts and keyframes stay with their lines
@@ -780,7 +787,73 @@
     page = null;
     save();
     redraw();
+    return e;
+  }
+  lyrics.addEventListener("input", (ev) => {
+    const e = newText(lyrics.value, lyrics.selectionStart), c = CopyLines.clip;
+    // pasted text that was copied here brings its highlights along
+    const at = c && c.marks.length && ev.inputType === "insertFromPaste" ? e.newEnd - c.text.length : -1;
+    if (at >= 0 && at <= e.start && P.lyrics.slice(at, e.newEnd) === c.text) putMarks([{ at, len: c.text.length, marks: c.marks }]);
+    copyUI();
   });
+  ["copy", "cut"].forEach((n) => lyrics.addEventListener(n, () => { const a = lyrics.selectionStart, b = lyrics.selectionEnd; if (b > a) { CopyLines.take(P, [[a, b]]); setTimeout(copyUI, 0); } }));
+
+  // ---- copying lines with their highlights: copylines.js has the screen for it ----
+  // Puts copied highlights on the text that is there: [{ at, len, marks }]. What was highlighted there makes way. One undo step.
+  // from: the song time where the first one starts, when the times come along. -> how many times did not fit
+  function putMarks(places, from) {
+    remember();
+    let list = P.highlights, missed = 0;
+    places.forEach((q) => {
+      list = list.filter((h) => h.endIdx <= q.at || h.startIdx >= q.at + q.len);
+      q.marks.forEach((m) => {
+        const h = { id: Store.uid(), type: m.type === "underline" ? "underline" : "highlight", startIdx: q.at + m.s, endIdx: q.at + m.e, color: /^#[0-9a-f]{6}$/i.test(m.color) ? m.color : "#FF007F" };
+        if (Anims.has(m.fx)) h.fx = m.fx;
+        if (from != null && m.t != null) {
+          const f = Timing.fit(list, from + m.t, m.len || P.settings.wipeLen, Player.from, Player.to);
+          if (f && Math.abs(f.start - from - m.t) < 0.006) { h.startTime = f.start; h.animDuration = f.len; } else missed++;
+        }
+        list = list.concat(h);
+      });
+    });
+    P.highlights = list;
+    changed();
+    return missed;
+  }
+  CopyLines.setup({
+    project: () => P, ready: () => Player.ready, now: () => fmt(Player.time), putMarks,
+    chosen: () => (tab === "lyrics" ? [lyrics.selectionStart, lyrics.selectionEnd] : [0, 0]),
+    closed: () => copyUI(),
+    insert(at, text, marks, timed, empty) {
+      const mineP = P, was = JSON.stringify([P.lyrics, P.highlights, P.cues, P.cuts, P.points]), old = P.lyrics, first = empty || !old.slice(0, at).trim();
+      const base = first ? 0 : at, rest = empty ? "" : old, ins = first ? text + (rest ? "\n" : "") : "\n" + text, next = rest.slice(0, base) + ins + rest.slice(base);
+      newText(next, base + ins.length);
+      lyrics.value = next;
+      const missed = putMarks([{ at: first ? 0 : at + 1, len: text.length, marks }], timed ? Player.time : null);
+      const h = P.highlights.find((x) => x.startIdx >= (first ? 0 : at + 1));
+      if (h) { lookAt(h); paint(); }
+      copyUI();
+      return { missed, back() {
+        if (P !== mineP || P.lyrics !== next) { toast("The lyrics changed since then, so this cannot be undone."); return; }
+        [P.lyrics, P.highlights, P.cues, P.cuts, P.points] = JSON.parse(was);
+        lyrics.value = P.lyrics;
+        undo = []; redo = []; kfUndo = []; kfRedo = [];
+        loose(); changed(); redraw(); copyUI();
+      } };
+    },
+  });
+  let noAgain = null; // the project where the note about lines that come back was closed
+  function copyUI() {
+    if (!P) return;
+    const n = CopyLines.lines, same = tab === "highlight" && noAgain !== P.id ? CopyLines.repeats(P).length : 0;
+    qa("[data-paste]").forEach((b) => { b.hidden = !n; b.querySelector("span").textContent = "Paste " + n + (n === 1 ? " line" : " lines"); });
+    $("again").hidden = !same;
+    $("again").querySelector("b").textContent = same === 1 ? "One line comes back without highlights" : same + " lines come back without highlights";
+  }
+  qa("[data-copy]").forEach((b) => b.addEventListener("click", () => { Player.pause(); CopyLines.open(); }));
+  qa("[data-paste]").forEach((b) => b.addEventListener("click", () => { Player.pause(); CopyLines.openPaste(); }));
+  $("again-no").addEventListener("click", () => { noAgain = P.id; copyUI(); });
+  $("again-go").addEventListener("click", () => { const l = CopyLines.repeats(P); putMarks(l); toast(l.length === 1 ? "One more line highlighted" : l.length + " more lines highlighted"); });
   // On a phone the keyboard takes half the screen, so the preview makes room while it is open. "Open" is what the screen says,
   // not whether the box is active: closing the keyboard with the back key leaves the box active.
   const vv = window.visualViewport;
@@ -804,17 +877,21 @@
   const order = () => P.highlights.slice().sort((a, b) => a.startIdx - b.startIdx || (a.type < b.type ? -1 : 1));
   const word = (h) => P.lyrics.slice(h.startIdx, h.endIdx);
   const chosen = () => P.highlights.find((h) => h.id === sel) || null;
-  let auto = false;
-  try { auto = localStorage.getItem("ihh_next") === "1"; } catch (e) { /* not kept */ }
+  const keep = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* not kept */ } };
+  const kept = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  let auto = kept("ihh_next") === "1", mode = kept("ihh_timing") === "advanced" ? "advanced" : "simple";
   $("t-auto").checked = auto;
-  $("t-auto").addEventListener("change", () => { auto = $("t-auto").checked; try { localStorage.setItem("ihh_next", auto ? "1" : "0"); } catch (e) { /* not kept */ } });
+  $("t-auto").addEventListener("change", () => { auto = $("t-auto").checked; keep("ihh_next", auto ? "1" : "0"); });
+  const adv = () => tab === "timing" && mode === "advanced";
+  // The keyframes make room for the times of the highlights, unless they are wanted here too.
+  $("t-kf").addEventListener("change", () => { $("editor").classList.toggle("kfopen", $("t-kf").checked); });
 
   const startRow = (h, on) => `<div class="when" data-row="start"><span class="lab">Starts</span>
     <button type="button" class="btn" data-n="-0.05" aria-label="Starts a little earlier"${on ? "" : " disabled"}>−</button>
     <input type="text" inputmode="decimal" class="tin" placeholder="Not set" value="${on ? fmt(h.startTime) : ""}" aria-label="Starts at" autocomplete="off">
     <button type="button" class="btn" data-n="0.05" aria-label="Starts a little later"${on ? "" : " disabled"}>+</button>
     <button type="button" class="btn main" data-set>Set <b class="nowt">${fmt(Player.time)}</b></button></div>`;
-  // how long the wipe takes, and in small letters when that makes it end
+  // how long the animation takes, and in small letters when that makes it end
   const lengthRow = (h, on) => {
     const v = lengthOf(h), end = on ? h.startTime + v : 0;
     return `<div class="grp len" data-row="length"><span class="lab">Animation length</span><div class="when">
@@ -824,41 +901,64 @@
     <small>${on ? "Ends at " + fmt(end) + (end > Player.to + 0.005 ? ", after the video" : "") : "Set the start to see when it ends"}</small></div>
     ${P.highlights.some((x) => lengthOf(x) !== v) ? '<button type="button" class="link start" data-a="all">Use this length for all highlights</button>' : ""}</div>`;
   };
+  const fxOptions = (h) => `<option value="">Same as all: ${Anims.nameOf(P.settings.anim)}</option>` + Anims.LIST.map(([v, n]) => `<option value="${v}"${h.fx === v ? " selected" : ""}>${n}</option>`).join("");
+  const usesLength = (h) => (h.fx || P.settings.anim) !== "none" || P.settings.after !== "stay";
+
   function timingUI() {
-    const l = order(), done = l.filter(Stage.timed).length, wipe = P.settings.wipe;
-    qa("#anim [data-v]").forEach((b) => b.classList.toggle("on", (b.dataset.v === "wipe") === wipe));
+    const l = order(), done = l.filter(Stage.timed).length, big = mode === "advanced";
     const why = !l.length ? "Highlight some words first. Then set here when each one shows up." : !Player.ready ? "The song is being opened." : "";
     $("t-empty").hidden = !why;
     $("t-empty").innerHTML = why && `<p>${why}</p>` + (l.length ? "" : '<button type="button" class="btn main" id="t-go">Go to Highlight</button>');
     $("t-body").hidden = !!why;
+    settle();
     if (why) { if (!l.length) $("t-go").addEventListener("click", () => setTab("highlight")); return; }
-    $("t-count").textContent = done + " of " + l.length + " timed";
+    pickOn("#t-mode", mode);
+    pickOn("#t-anims", P.settings.anim);
+    $("t-speed").textContent = Player.rate + "×";
+    $("t-adv").hidden = !big;
+    $("t-list").hidden = $("t-auto-row").hidden = big;
+    $("t-clear").hidden = !done;
+    $("t-kf-name").textContent = "Show the " + ({ scroll: "keyframes", slides: "slide times" }[P.settings.motion] || "line times") + " here too";
+    nextUI();
+    blockUI();
+    if (big) {
+      const n = Timing.overlaps(P.highlights);
+      $("t-fix").hidden = !n;
+      $("t-fix").firstElementChild.textContent = n === 1 ? "Two highlights overlap." : "Some highlights overlap.";
+      Timeline.draw();
+      return;
+    }
+    const soon = nextUp();
     $("t-list").innerHTML = l.map((h, i) => {
       const on = Stage.timed(h), open = h.id === sel, time = on ? fmt(h.startTime) : "Not set";
-      return `<div class="hl${open ? " open" : ""}" data-id="${h.id}">
+      return `<div class="hl${open ? " open" : ""}${soon && soon.id === h.id ? " soon" : ""}" data-id="${h.id}">
         <button type="button" class="hl-head" aria-expanded="${open}"><i class="${h.type}" style="--c:${h.color}"></i><b>${esc(word(h))}</b><span class="${on ? "" : "off"}">${time}</span></button>
-        ${open ? `<div class="hl-body">${startRow(h, on)}${wipe ? lengthRow(h, on) : ""}
+        ${open ? `<div class="hl-body">${startRow(h, on)}${usesLength(h) ? lengthRow(h, on) : ""}
+          <label class="pick side"><span class="lab">Animation</span><select data-fx>${fxOptions(h)}</select></label>
           <div class="hl-row"><button type="button" class="btn" data-a="play"${on ? "" : " disabled"}>Play</button><button type="button" class="btn" data-a="clear"${on ? "" : " disabled"}>Clear time</button><button type="button" class="btn" data-a="next"${i < l.length - 1 ? "" : " disabled"}>Next</button></div></div>` : ""}
       </div>`;
     }).join("");
+  }
+  // brings the words of a highlight into the picture
+  function lookAt(h) {
+    const L = layout(), M = plan(), line = L.lines.find((x) => h.startIdx >= x.start && h.startIdx <= x.start + (P.lyrics.indexOf("\n", x.start) < 0 ? P.lyrics.length : P.lyrics.indexOf("\n", x.start) - x.start));
+    if (M && line) {
+      const u = M.units.find((x) => (M.mode === "slides" ? x.slide.lines.includes(line) : x.line === line));
+      if (u && !spots.some((o) => o.rows.some((r) => line.rows.includes(r)))) page = u.i;
+    } else if (line) {
+      const v = Stage.viewAt(P, L, Player.time), z = size || v.size, y = v.y + shift * L.k, row1 = line.rows.find((r) => h.startIdx < r.endIdx) || line.rows[0], on = (row1.mid + y - L.h / 2) * z + L.h / 2;
+      if (on < L.lh || on > L.h - L.lh) shift += (L.h / 2 - row1.mid - y) / L.k;
+    }
+    deckUI();
   }
   // opens one in the list and brings it into view, in the list and on the picture
   function select(id, fromPreview) {
     sel = id;
     timingUI();
     const h = chosen(), row = $("t-list").querySelector(".open");
-    if (row) row.scrollIntoView({ block: "nearest" });
-    if (h && !fromPreview && !Player.playing) {
-      const L = layout(), M = plan(), line = L.lines.find((x) => h.startIdx >= x.start && h.startIdx <= x.start + (P.lyrics.indexOf("\n", x.start) < 0 ? P.lyrics.length : P.lyrics.indexOf("\n", x.start) - x.start));
-      if (M && line) {
-        const u = M.units.find((x) => (M.mode === "slides" ? x.slide.lines.includes(line) : x.line === line));
-        if (u && !spots.some((o) => o.rows.some((r) => line.rows.includes(r)))) page = u.i;
-      } else if (line) {
-        const v = Stage.viewAt(P, L, Player.time), z = size || v.size, y = v.y + shift * L.k, row1 = line.rows.find((r) => h.startIdx < r.endIdx) || line.rows[0], on = (row1.mid + y - L.h / 2) * z + L.h / 2;
-        if (on < L.lh || on > L.h - L.lh) shift += (L.h / 2 - row1.mid - y) / L.k;
-      }
-      deckUI();
-    }
+    if (row && mode === "simple") row.scrollIntoView({ block: "nearest" });
+    if (h && mode === "advanced" && Stage.timed(h) && fromPreview) Timeline.glide(h.startTime);
+    if (h && !fromPreview && !Player.playing) lookAt(h);
     paint();
   }
   const goNext = () => { const l = order(), h = l[l.findIndex((x) => x.id === sel) + 1]; if (h) select(h.id); };
@@ -866,6 +966,7 @@
   // Its own length, or the one a highlight without a time will get.
   const lengthOf = (h) => (Stage.timed(h) || h.animDuration ? Stage.long(h) : P.settings.wipeLen);
   const put = (test, f) => { remember(); P.highlights = P.highlights.map((x) => (test(x) ? Object.assign({}, x, f(x)) : x)); changed(); };
+  const noTime = (x) => { const n = Object.assign({}, x); delete n.startTime; delete n.animDuration; return n; };
   // The length stays when the start moves, so the end moves along.
   function setStart(t) {
     const h = chosen();
@@ -875,36 +976,257 @@
     const h = chosen();
     if (h) put((x) => x === h, () => ({ animDuration: round(Math.min(60, Math.max(0.05, v))) }));
   }
+  function lengthForAll(v) {
+    P.settings.wipeLen = v; // also for the ones that get their time later
+    remember();
+    P.highlights = P.highlights.map((x) => Object.assign({}, x, { animDuration: v }));
+    if (mode === "advanced") P.highlights = Timing.untangle(P.highlights);
+    changed();
+    toast("Every highlight now takes " + v.toFixed(2) + " s" + (mode === "advanced" && P.highlights.some((h) => Stage.timed(h) && h.animDuration < v - 0.002) ? ", or less where the next one is close" : ""));
+  }
+  function listen(h) { loose(); Player.pause(); Player.seek(h.startTime - 1); Player.play(); }
   $("t-list").addEventListener("click", (e) => {
     const box = e.target.closest(".hl"), b = e.target.closest("button");
     if (!box || !b || b.disabled) return;
     if (b.classList.contains("hl-head")) { if (sel === box.dataset.id) { sel = null; timingUI(); paint(); } else select(box.dataset.id); return; }
     const h = chosen(), row = b.closest("[data-row]");
     if (b.dataset.n) { if (row.dataset.row === "start") setStart(h.startTime + +b.dataset.n); else setLength1(lengthOf(h) + +b.dataset.n); }
-    else if (b.dataset.set !== undefined) { setStart(Player.time); if (auto) goNext(); }
-    else if (b.dataset.a === "all") {
-      const v = lengthOf(h);
-      P.settings.wipeLen = v; // also for the ones that get their time later
-      put(() => true, () => ({ animDuration: v }));
-      toast("Every highlight now takes " + v.toFixed(2) + " s");
-    } else if (b.dataset.a === "play") { loose(); Player.pause(); Player.seek(h.startTime - 1); Player.play(); }
+    else if (b.dataset.set !== undefined) { setStart(Player.heard); if (auto) goNext(); }
+    else if (b.dataset.a === "all") lengthForAll(lengthOf(h));
+    else if (b.dataset.a === "play") listen(h);
     else if (b.dataset.a === "next") goNext();
-    else if (b.dataset.a === "clear") {
-      remember();
-      P.highlights = P.highlights.map((x) => { if (x !== h) return x; const n = Object.assign({}, x); delete n.startTime; delete n.animDuration; return n; });
-      changed();
-    }
+    else if (b.dataset.a === "clear") { remember(); P.highlights = P.highlights.map((x) => (x === h ? noTime(x) : x)); changed(); }
   });
+  function typedTime(txt, start) { // what was typed as a start or a length. null: it is not a time
+    const t = start ? parse(txt) : parseFloat(txt.replace(",", "."));
+    if (start ? !isNaN(t) : t > 0) return t;
+    if (txt) toast(start ? "Write the time like 0:12.50" : "Write the length in seconds, like 0.5");
+    return null;
+  }
   $("t-list").addEventListener("change", (e) => {
+    if (e.target.dataset.fx !== undefined) return ownFx(e.target.value);
     const row = e.target.closest("[data-row]");
     if (!row) return;
-    const txt = e.target.value.trim(), start = row.dataset.row === "start", t = start ? parse(txt) : parseFloat(txt.replace(",", "."));
-    if (start ? isNaN(t) : !(t > 0)) { if (txt) toast(start ? "Write the time like 0:12.50" : "Write the length in seconds, like 0.5"); timingUI(); } else if (start) setStart(t); else setLength1(t);
+    const start = row.dataset.row === "start", t = typedTime(e.target.value.trim(), start);
+    if (t === null) timingUI(); else if (start) setStart(t); else setLength1(t);
   });
-  $("t-list").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.classList.contains("tin")) e.target.blur(); });
-  qa("#anim [data-v]").forEach((b) => b.addEventListener("click", () => { P.settings.wipe = b.dataset.v === "wipe"; save(); timingUI(); paint(); }));
+  $("t-body").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.classList.contains("tin")) e.target.blur(); });
+  function ownFx(v) {
+    const h = chosen();
+    if (!h) return;
+    remember();
+    P.highlights = P.highlights.map((x) => { if (x !== h) return x; const n = Object.assign({}, x); if (v) n.fx = v; else delete n.fx; return n; });
+    changed();
+    demo();
+  }
+
+  // ---- the next highlight: the Place button, tapped or held while the song plays ----
+  let aim = null, lastAt = -1; // chosen by hand with the arrows; or the first one after the one that was placed last
+  const waiting = () => order().filter((h) => !Stage.timed(h));
+  function nextUp() {
+    if (!P) return null;
+    const l = waiting();
+    return l.find((h) => h.id === aim) || l.find((h) => h.startIdx >= lastAt) || l[0] || null;
+  }
+  // the line of a highlight with the highlight in its color
+  function inLine(h) {
+    const a = P.lyrics.lastIndexOf("\n", h.startIdx - 1) + 1, b = P.lyrics.indexOf("\n", h.endIdx), end = b < 0 ? P.lyrics.length : b;
+    let from = a;
+    if (h.startIdx - a > 16) { from = P.lyrics.indexOf(" ", h.startIdx - 16) + 1; if (from <= a || from > h.startIdx) from = h.startIdx; }
+    const c = h.type === "underline" ? `border-bottom:3px solid ${h.color}` : `background:${h.color};color:${StyleKit.textOn(h.color)}`;
+    return (from > a ? "… " : "") + esc(P.lyrics.slice(from, h.startIdx)) + `<b style="${c}">${esc(word(h))}</b>` + esc(P.lyrics.slice(h.endIdx, end));
+  }
+  function nextUI() {
+    const h = nextUp(), l = waiting(), n = P.highlights.length;
+    $("n-count").textContent = h ? "Next, " + (n - l.length) + " of " + n + " done" : "All " + n + " highlights have a time";
+    $("n-line").innerHTML = h ? inLine(h) : "Tap a " + (mode === "advanced" ? "block" : "word") + " to change it.";
+    $("n-prev").disabled = $("n-next").disabled = l.length < 2;
+    $("n-pad").disabled = !h;
+    $("t-next").classList.toggle("done", !h);
+    padUI();
+  }
+  const keys = window.matchMedia("(hover: hover) and (pointer: fine)").matches ? " On a keyboard: F." : "";
+  function padUI() {
+    const t = Player.playing ? "Tap when you hear it" : "Place at " + fmt(Player.time);
+    if ($("n-pad").textContent !== t) $("n-pad").textContent = t;
+    const hint = Player.playing ? "Hold it for as long as the word lasts." + keys : mode === "advanced" ? "Or tap the top row where it should go." : "Press play and tap along, one tap for each highlight." + keys;
+    if ($("n-hint").textContent !== hint) $("n-hint").textContent = hint;
+  }
+  const skipTo = (d) => { const l = waiting(), i = l.indexOf(nextUp()); if (i < 0) return; aim = l[(i + d + l.length) % l.length].id; timingUI(); if (!Player.playing) { lookAt(nextUp()); paint(); } const s = $("t-list").querySelector(".soon"); if (s && mode === "simple") s.scrollIntoView({ block: "nearest" }); };
+  $("n-prev").addEventListener("click", () => skipTo(-1));
+  $("n-next").addEventListener("click", () => skipTo(1));
+
+  // Gives the next highlight a place. tapped: along with the song, so the one before makes room. -> its id
+  function place(t, tapped) {
+    const h = nextUp(), len = P.settings.wipeLen;
+    if (!h) { toast("All highlights have a time already."); return null; }
+    let list = P.highlights, f = Timing.fit(list, t, len, Player.from, Player.to);
+    if (!f && tapped) {
+      const k = Timing.blocks(list).filter((q) => q.a <= t && q.b > t).pop();
+      if (k && t - k.a >= Timing.MIN) { list = list.map((x) => (x === k.h ? Object.assign({}, x, { animDuration: round(t - k.a) }) : x)); f = Timing.fit(list, t, len, Player.from, Player.to); }
+      else if (k) f = Timing.fit(list, k.b, len, Player.from, Player.to);
+    }
+    if (!f) { toast("There is no room here. Move the line to a free place, or make a block shorter."); return null; }
+    remember();
+    P.highlights = list.map((x) => (x.id === h.id ? Object.assign({}, x, { startTime: f.start, animDuration: f.len }) : x));
+    lastAt = h.startIdx; aim = null;
+    sel = mode === "advanced" && !Player.playing ? h.id : null;
+    changed();
+    const s = mode === "simple" && $("t-list").querySelector(".soon");
+    if (s) s.scrollIntoView({ block: "nearest" });
+    return h.id;
+  }
+  let hold = null; // the block that grows while the button is held: { id, at }
+  function padDown() {
+    if (hold || !P || !Player.ready || $("t-body").hidden) return;
+    const playing = Player.playing, id = place(Player.heard, true);
+    if (!id) return;
+    $("n-pad").classList.add("held");
+    try { if (navigator.vibrate) navigator.vibrate(8); } catch (e) { /* no motor */ }
+    hold = { id, at: performance.now(), playing };
+  }
+  function grow() { // called with every picture while the song plays
+    if (!hold || performance.now() - hold.at < 240) return;
+    const h = P.highlights.find((x) => x.id === hold.id);
+    if (!h || Player.heard < h.startTime) return;
+    const len = round(Math.min(Timing.limits(P.highlights, h, Player.from, Player.to).hi, Math.max(h.startTime + Timing.MIN, Player.heard)) - h.startTime);
+    hold.grew = true;
+    P.highlights = P.highlights.map((x) => (x === h ? Object.assign({}, x, { animDuration: len }) : x));
+  }
+  function padUp() {
+    if (!hold) return;
+    const q = hold;
+    hold = null;
+    $("n-pad").classList.remove("held");
+    if (q.grew) { changed(); return; }
+    const h = P && P.highlights.find((x) => x.id === q.id);
+    if (h && !q.playing && !Player.playing && adv()) Timeline.glide(Math.min(Player.to, h.startTime + Stage.long(h))); // so the next one can follow at once
+  }
+  $("n-pad").addEventListener("pointerdown", (e) => { if (e.button > 0) return; e.preventDefault(); try { $("n-pad").setPointerCapture(e.pointerId); } catch (err) { /* old browser */ } padDown(); });
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach((n) => $("n-pad").addEventListener(n, padUp));
+  $("n-pad").addEventListener("contextmenu", (e) => e.preventDefault());
+  $("n-pad").addEventListener("click", (e) => { if (e.detail === 0) { padDown(); padUp(); } }); // from a keyboard or a screen reader
+
+  // ---- the block that was tapped ----
+  function blockUI() {
+    const h = mode === "advanced" ? chosen() : null, on = h && Stage.timed(h);
+    $("t-sel").hidden = !on;
+    if (!on) return;
+    $("b-dot").className = h.type; $("b-dot").style.setProperty("--c", h.color);
+    $("b-word").textContent = word(h);
+    $("b-fx").innerHTML = fxOptions(h);
+    blockNums(h);
+  }
+  function blockNums(h) {
+    if (document.activeElement !== $("b-start")) $("b-start").value = fmt(h.startTime);
+    if (document.activeElement !== $("b-len")) $("b-len").value = Stage.long(h).toFixed(2) + " s";
+  }
+  // a new start and length for the chosen block, as far as there is room
+  function setBlock(start, len) {
+    const h = chosen();
+    if (!h) return;
+    const s = Timing.move(P.highlights.map((x) => (x === h ? Object.assign({}, x, { animDuration: len }) : x)), Object.assign({}, h, { animDuration: len }), start, Player.from, Player.to);
+    if (s === null) { toast("There is no room for that."); blockUI(); return; }
+    put((x) => x === h, () => ({ startTime: s, animDuration: round(len) }));
+  }
+  function setEnds(a, b) { // the ends of the chosen block, without touching the others
+    const h = chosen(), l = Timing.limits(P.highlights, h, Player.from, Player.to), s = Math.max(l.lo, a), e = Math.min(l.hi, b);
+    if (e - s < Timing.MIN - 0.001) { toast("There is no room for that."); blockUI(); return; }
+    put((x) => x === h, () => ({ startTime: round(s), animDuration: round(e - s) }));
+  }
+  $("t-sel").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-s]"), h = chosen();
+    if (!b || !h) return;
+    const s = b.dataset.s, len = Stage.long(h), end = h.startTime + len, t = Player.time;
+    if (s === "play") listen(h);
+    else if (s === "close") select(null);
+    else if (s === "clear") { remember(); P.highlights = P.highlights.map((x) => (x === h ? noTime(x) : x)); aim = h.id; sel = null; changed(); }
+    else if (s === "start") setBlock(h.startTime + +b.dataset.n, len);
+    else if (s === "len") setEnds(h.startTime, end + +b.dataset.n);
+    else if (s === "here") { if (t < end - Timing.MIN && t >= Timing.limits(P.highlights, h, Player.from, Player.to).lo - 0.002) setEnds(t, end); else setBlock(t, len); }
+    else if (s === "end") { if (t <= h.startTime + Timing.MIN) { toast("Move the line to the right of its start first."); return; } setEnds(h.startTime, t); }
+    else if (s === "fill") { const n = Timing.blocks(P.highlights, h.id).find((q) => q.a >= end - 0.003); if (!n) { toast("There is no highlight after this one yet."); return; } setEnds(h.startTime, n.a); }
+    else if (s === "all") lengthForAll(round(len));
+  });
+  $("b-start").addEventListener("change", () => { const t = typedTime($("b-start").value.trim(), true), h = chosen(); $("b-start").blur(); if (t === null || !h) blockUI(); else setBlock(t, Stage.long(h)); });
+  $("b-len").addEventListener("change", () => { const t = typedTime($("b-len").value.trim(), false), h = chosen(); $("b-len").blur(); if (t === null || !h) blockUI(); else setEnds(h.startTime, h.startTime + t); });
+  $("b-fx").addEventListener("change", () => ownFx($("b-fx").value));
+
+  // ---- the timeline ----
+  Timeline.setup($("tl"), {
+    list: () => (P ? P.highlights : []),
+    blocks: () => (P ? Timing.blocks(P.highlights) : []),
+    selected: () => sel,
+    next: nextUp,
+    length: () => P.settings.wipeLen,
+    holding: () => !!hold,
+    word,
+    marks: () => { const M = P && plan(); return M ? M.units.filter((u) => u.time !== null).map((u) => u.time) : P ? P.points.map((k) => k.time) : []; },
+    select: (id) => select(id),
+    place(t) { if (nextUp()) place(t, false); else { toast("All highlights have a time already."); sel = null; timingUI(); } },
+    change(id, start, len, fresh) {
+      if (fresh) remember();
+      P.highlights = P.highlights.map((x) => (x.id === id ? Object.assign({}, x, { startTime: start, animDuration: len }) : x));
+      const h = chosen();
+      if (h) blockNums(h);
+      paint();
+    },
+    done: () => changed(),
+  });
+  $("tl-in").addEventListener("click", () => Timeline.zoom(1.5));
+  $("tl-out").addEventListener("click", () => Timeline.zoom(1 / 1.5));
+  $("t-fix").querySelector("button").addEventListener("click", () => { remember(); P.highlights = Timing.untangle(P.highlights); changed(); toast("Every highlight now ends before the next one starts"); });
+  // where the timeline is: in Timing, or on wide screens under the picture, where there is more room for it
+  const roomy = window.matchMedia("(min-width: 900px), (min-width: 600px) and (orientation: landscape)");
+  function settle() {
+    const on = adv() && !$("t-body").hidden, wide = on && roomy.matches, home = wide ? $("controls") : $("t-body");
+    $("editor").classList.toggle("adv", on);
+    $("editor").classList.toggle("intime", tab === "timing");
+    if ($("t-adv").parentNode !== home) { if (wide) home.append($("t-adv")); else home.insertBefore($("t-adv"), $("t-next")); }
+    if (wide || !on) $("t-adv").hidden = !on;
+  }
+  (roomy.addEventListener ? roomy.addEventListener.bind(roomy, "change") : roomy.addListener.bind(roomy))(() => { if (P) { settle(); Timeline.draw(); } });
+
+  $("t-mode").addEventListener("click", (e) => { const b = e.target.closest("[data-v]"), v = b && b.dataset.v; if (!v || v === mode) return; mode = v; keep("ihh_timing", v); sel = null; timingUI(); playerUI(); paint(); if (v === "advanced" && !kept("ihh_tour")) { keep("ihh_tour", "1"); tour(); } });
+  function tour() {
+    Popups.open(`<h2>The timeline</h2><ul class="tour"><li><b>Drag it</b> to move through the song. You hear where you are.</li><li><b>Tap the top row</b> to put the next highlight there. Or press play and tap the big button along with the song.</li><li><b>Pull the ends</b> of a block to make it shorter or longer. Drag the middle to move it. Tap another block to choose it.</li><li>A block is as long as the animation of its highlight. Pinch with two fingers to zoom.</li></ul><div class="acts"><button type="button" class="btn main" data-close>Got it</button></div>`);
+  }
+  const SPEEDS = [1, 0.75, 0.5];
+  $("t-speed").addEventListener("click", () => { Player.speed(SPEEDS[(SPEEDS.indexOf(Player.rate) + 1) % SPEEDS.length]); $("t-speed").textContent = Player.rate + "×"; toast(Player.rate === 1 ? "Normal speed" : "Slower, only while you set the times"); });
+  $("t-anim").addEventListener("click", () => { const on = $("t-strip").hidden; $("t-strip").hidden = !on; $("t-anim").setAttribute("aria-expanded", on); $("t-anim").classList.toggle("main", on); if (on) { const b = $("t-anims").querySelector(".on"); if (b) $("t-anims").scrollLeft = b.offsetLeft - 60; } });
+  $("t-more").addEventListener("click", () => { setTab("style"); openGroup("anim"); });
+  qa("[data-all]").forEach((b) => b.addEventListener("click", () => {
+    const d = +b.dataset.all, l = Timing.blocks(P.highlights);
+    if (!l.length) return;
+    if (l[0].a + d < Player.from - 0.001) { toast("The first highlight is at the start already."); return; }
+    const going = moved && moved.list === P.highlights, total = (going ? moved.by : 0) + d; // several taps are one step back
+    if (!going) remember();
+    P.highlights = P.highlights.map((x) => (Stage.timed(x) ? Object.assign({}, x, { startTime: round(Math.max(0, x.startTime + d)) }) : x));
+    changed();
+    moved = { list: P.highlights, by: total };
+    $("t-moved").textContent = (total > 0 ? "+" : total < 0 ? "−" : "") + Math.abs(total).toFixed(2) + " s";
+  }));
+  let moved = null; // how far all times were moved by the buttons, as long as nothing else changed
+  $("t-clear").addEventListener("click", async () => {
+    if (!(await Popups.ask("Clear all times?", "The highlights stay, only their times are removed. Undo brings them back.", "Clear times", true)) || !P) return;
+    remember();
+    P.highlights = P.highlights.map(noTime);
+    sel = aim = null; lastAt = -1;
+    changed();
+  });
+
+  // ---- an animation is shown in the picture right after it was chosen ----
+  let demoAt = 0;
+  function demo() { demoAt = performance.now(); if (P) paint(); }
+  const demoU = () => { const u = (performance.now() - demoAt) / 850; return demoAt && u < 1.12 && !Player.playing ? Math.min(1, u) : null; };
+  const setAnim = (v) => { style({ anim: v, wipe: v !== "none" }); if (tab === "timing") timingUI(); demo(); };
 
   // ================= style =================
+  function openGroup(name) {
+    const h = $("editor").querySelector('[data-acc="' + name + '"] .acc-head');
+    if (h.getAttribute("aria-expanded") !== "true") h.click();
+    h.parentNode.scrollIntoView({ block: "start" });
+  }
   qa(".acc-head").forEach((h) => {
     h.insertAdjacentHTML("beforeend", ICON.chevron);
     h.setAttribute("aria-expanded", "false");
@@ -924,6 +1246,9 @@
   $("b-type").innerHTML = Back.TYPES.map(([v, n]) => `<button type="button" data-v="${v}">${n}</button>`).join("");
   $("pats").innerHTML = Back.PATTERNS.map(([v, n]) => `<button type="button" data-v="${v}"><canvas width="96" height="60"></canvas>${n}</button>`).join("");
   $("looks").innerHTML = StyleKit.HL_STYLES.map((s) => `<button type="button" data-v="${s.id}"><canvas width="144" height="80"></canvas>${s.label}</button>`).join("");
+  $("anims").innerHTML = $("t-anims").innerHTML = Anims.LIST.map(([v, n]) => `<button type="button" data-v="${v}"><canvas width="132" height="74"></canvas>${n}</button>`).join("");
+  $("a-ease").innerHTML = Anims.EASES.map(([v, n]) => `<button type="button" data-v="${v}">${n}</button>`).join("");
+  $("w-fx").innerHTML = Anims.WORDS.map(([v, n]) => `<button type="button" data-v="${v}">${n}</button>`).join("");
   $("modes").innerHTML = Motion.MODES.map(([v, n]) => `<button type="button" data-v="${v}"><canvas width="160" height="90"></canvas>${n}</button>`).join("");
   $("s-trans").innerHTML = Motion.TRANS.map(([v, n]) => `<option value="${v}">${n}</option>`).join("");
   $("b-colors").innerHTML = swatches(Back.COLORS, "b-own");
@@ -944,7 +1269,10 @@
     $("sum-text").textContent = z.size + " px";
     $("sum-layout").textContent = { left: "Left", center: "Center", right: "Right" }[s.textAlign] + ", " + z.margin + "%";
     $("sum-back").textContent = nameOf(Back.TYPES, b.type) + (b.pat === "none" ? "" : " + " + nameOf(Back.PATTERNS, b.pat).toLowerCase());
-    $("sum-look").textContent = StyleKit.HL_STYLES.find((h) => h.id === s.hlStyle).label;
+    $("sum-look").textContent = StyleKit.HL_STYLES.find((h) => h.id === s.hlStyle).label + (s.hlOpacity < 100 ? ", " + Math.round(s.hlOpacity) + "%" : "");
+    $("sum-anim").textContent = Anims.nameOf(s.anim) + { stay: "", dim: ", then dims", leave: ", then leaves" }[s.after];
+    $("sum-words").textContent = { same: "Same color", auto: "Black or white", own: "Own color" }[s.textOn] + (s.wordFx === "none" ? "" : " + " + nameOf(Anims.WORDS, s.wordFx).toLowerCase());
+    highlightUI(s);
     Back.draw($("back-now").getContext("2d"), 76, 76, b, P.id, 0);
     // movement
     pickOn("#modes", mode);
@@ -964,7 +1292,6 @@
     $("s-gap").value = s.lineHeight; $("v-gap").textContent = s.lineHeight.toFixed(2);
     $("s-color").value = s.textColor;
     pickOn("#s-align", s.textAlign);
-    pickOn("#looks", s.hlStyle);
     // background
     pickOn("#b-type", b.type);
     qa("[data-back]").forEach((x) => (x.hidden = x.dataset.back !== b.type));
@@ -992,6 +1319,73 @@
     mineUI();
     ranges();
   }
+  // ---- highlights, their animation and the words on them: every control with data-set changes the setting of that name ----
+  const PC = (v) => Math.round(v) + "%", OFF = (v) => (v ? PC(v) : "off"), SIGN = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(Math.round(v)) + (v ? "%" : "");
+  const SHOWN = { hlOpacity: PC, hlRound: OFF, hlTall: PC, hlPad: OFF, hlShift: (v) => SIGN(-v), hlSlant: (v) => (v ? Math.round(v) + "°" : "off"), hlGlow: OFF, hlShadow: OFF, hlEdge: OFF, ulThick: PC, ulShift: (v) => SIGN(-v), animPart: (v) => (v < 100 ? PC(v) + " of the length" : "the whole length"), afterWait: (v) => (v ? (+v).toFixed(1) + " s" : "not at all"), afterDim: PC, wordBy: PC, textRest: PC, letterGap: SIGN, textEdge: OFF, textShadow: OFF };
+  const GROUPS = {
+    looks: ["hlStyle", "hlOpacity", "hlRound", "hlTall", "hlPad", "hlShift", "hlSlant", "hlGlow", "hlShadow", "hlEdge", "hlEdgeColor", "hlBlend", "ulThick", "ulShift"],
+    anim: ["animEase", "animPart", "after", "afterWait", "afterDim"], words: ["textOn", "textOnColor", "wordFx", "wordBy", "textRest"],
+    text: ["letterGap", "textCase", "textEdge", "textEdgeColor", "textShadow", "textShadowColor"],
+  };
+  function highlightUI(s) {
+    qa("[data-set]").forEach((i) => { const k = i.dataset.set; if (document.activeElement !== i || i.type === "range") i.value = s[k]; if (SHOWN[k]) $("v-" + k).textContent = SHOWN[k](s[k]); });
+    pickOn("#looks", s.hlStyle); pickOn("#anims", s.anim); pickOn("#a-ease", s.animEase); pickOn("#a-after", s.after); pickOn("#w-on", s.textOn); pickOn("#w-fx", s.wordFx); pickOn("#s-case", s.textCase);
+    $("after-set").hidden = s.after === "stay"; $("after-dim").hidden = s.after !== "dim";
+    $("w-color").hidden = s.textOn !== "own"; $("w-by").hidden = s.wordFx === "none";
+    qa("[data-reset]").forEach((b) => (b.hidden = GROUPS[b.dataset.reset].every((k) => s[k] === DEFAULT_SETTINGS[k])));
+    // the look of the closed group: a word with everything that is set
+    const c = $("look-now"), x = c.getContext("2d"), o = StyleKit.extras(s, 34), line = { highlightTop: 24, highlightHeight: 30, underlineTop: 57, underlineHeight: 3 };
+    x.globalAlpha = 1; x.fillStyle = "#17171a"; x.fillRect(0, 0, 76, 76); x.globalAlpha = s.hlOpacity / 100;
+    StyleKit.drawAnnotation(x, "highlight", "#ff2d8d", 12, 64, line, s.hlStyle, 7, o);
+    x.globalAlpha = 1; x.fillStyle = s.textOn === "own" ? s.textOnColor : s.textOn === "auto" ? StyleKit.textOn("#ff2d8d") : "#ffffff"; x.font = "bold 30px jost, sans-serif"; x.textAlign = "center"; x.fillText("Aa", 38, 50);
+    savedUI();
+  }
+  $("editor").addEventListener("input", (e) => {
+    const k = e.target.dataset && e.target.dataset.set;
+    if (!k || !P) return;
+    style({ [k]: e.target.type === "range" ? +e.target.value : e.target.value });
+    if (k === "animPart" || k === "wordBy") demo();
+  });
+  qa("[data-reset]").forEach((b) => b.addEventListener("click", () => style(Object.fromEntries(GROUPS[b.dataset.reset].map((k) => [k, DEFAULT_SETTINGS[k]])))));
+
+  // ---- my styles: the whole look, kept for the next projects ----
+  const STYLES = "ihh_styles", NOT_STYLE = ["motion", "ease", "slideLines", "slideTrans", "slideDur", "lineDim", "wipeLen"];
+  let stylesBefore = [], savedSig = null;
+  const styles = () => { try { return (JSON.parse(localStorage.getItem(STYLES)) || []).filter((q) => q && q.s).slice(0, 40); } catch (e) { return []; } };
+  const lookOf = (s) => { const o = {}; STYLE_KEYS.forEach((k) => { if (!NOT_STYLE.includes(k)) o[k] = s[k]; }); if (o.bg.type === "photo") delete o.bg; return JSON.parse(JSON.stringify(o)); };
+  function savedUI() {
+    const l = styles(), sig = JSON.stringify(l) + StyleKit.fontsAt();
+    $("sum-saved").textContent = l.length ? l.length + " saved" : "None yet";
+    $("st-undo").disabled = !stylesBefore.length;
+    if (sig === savedSig || !$("st-list").offsetParent) return;
+    savedSig = sig;
+    $("st-list").innerHTML = l.map((q, i) => `<div><button type="button" data-i="${i}"><canvas width="240" height="135"></canvas><span>${esc(q.name)}</span></button><button type="button" class="off" data-x="${i}" aria-label="Remove ${esc(q.name)}">${ICON.close}</button></div>`).join("");
+    qa("#st-list canvas").forEach((c, i) => {
+      const p = Store.clean({ id: "sample", lyrics: "Rhymes on\nthe beat", mark: false, settings: Object.assign({}, l[i].s, { fontSize: 190, margin: 8, motion: "scroll" }), highlights: [{ startIdx: 0, endIdx: 6, color: "#FF2D8D" }, { startIdx: 14, endIdx: 18, color: "#FFE600" }] });
+      StyleKit.ensureFont(p.settings).then(() => Stage.draw(c.getContext("2d"), 240, 135, { p, t: 0, show: "all" }));
+    });
+  }
+  const useStyle = (o) => { const p = Store.clean(Object.assign({}, P, { settings: Object.assign({}, P.settings, o) })); P.settings = p.settings; style({}); StyleKit.ensureFont(P.settings).then(redraw); demo(); };
+  $("st-keep").addEventListener("click", async () => {
+    const l = styles(), s = lookOf(P.settings), t = await Popups.name("Save this style", "Style " + (l.length + 1), "Save");
+    if (!t || !P) return;
+    try { localStorage.setItem(STYLES, JSON.stringify([{ name: t.slice(0, 40), s }].concat(l).slice(0, 40))); toast("Style saved. It is here in every project."); } catch (e) { toast("There was no room to keep it."); }
+    fillStyle();
+  });
+  $("st-list").addEventListener("click", async (e) => {
+    const b = e.target.closest("button"), l = styles();
+    if (!b) return;
+    if (b.dataset.x) {
+      if (!(await Popups.ask("Remove this style?", l[+b.dataset.x].name + " is removed from your styles. Your videos stay as they are.", "Remove", true))) return;
+      l.splice(+b.dataset.x, 1); keep(STYLES, JSON.stringify(l)); if (P) fillStyle();
+      return;
+    }
+    stylesBefore.push(JSON.stringify(lookOf(P.settings)));
+    useStyle(l[+b.dataset.i].s);
+    toast("Style used");
+  });
+  $("st-undo").addEventListener("click", () => { if (stylesBefore.length) useStyle(JSON.parse(stylesBefore.pop())); });
+
   function style(o) { Object.assign(P.settings, o); fillStyle(); save(); redraw(); }
   // Black text would vanish on a black background: plain black or white text changes over by itself. A color of your own stays.
   const tiny = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
@@ -1027,6 +1421,13 @@
   $("s-color").addEventListener("input", () => style({ textColor: $("s-color").value }));
   choose("s-align", (v) => style({ textAlign: v }));
   choose("looks", (v) => style({ hlStyle: v }));
+  choose("anims", setAnim);
+  choose("t-anims", setAnim);
+  choose("a-ease", (v) => { style({ animEase: v }); demo(); });
+  choose("a-after", (v) => style({ after: v }));
+  choose("w-on", (v) => style({ textOn: v }));
+  choose("w-fx", (v) => { style({ wordFx: v }); demo(); });
+  choose("s-case", (v) => style({ textCase: v }));
   $("fonts").addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b) return;
@@ -1092,10 +1493,16 @@
   const calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let seen = 0;
   setInterval(() => {
-    if (!P || tab !== "style" || document.hidden || !$("modes").offsetParent || (calm && seen)) return;
-    seen = 1;
-    qa("#modes [data-v]").forEach((b) => Motion.sample(b.firstChild, b.dataset.v, performance.now() / 1000));
-  }, 50);
+    if (!P || document.hidden || (tab !== "style" && tab !== "timing") || (calm && seen > 2)) return;
+    const now = calm ? 1.2 : performance.now() / 1000;
+    if (tab === "style" && $("modes").offsetParent) { seen++; qa("#modes [data-v]").forEach((b) => Motion.sample(b.firstChild, b.dataset.v, now)); }
+    if (tab === "style") StyleKit.sampleAnim($("anim-now"), P.settings.anim, now);
+    const box = $(tab === "style" ? "anims" : "t-anims");
+    if (!box.offsetParent) return;
+    seen++;
+    const r = $("work").getBoundingClientRect();
+    qa("button", box).forEach((b, i) => { const q = b.getBoundingClientRect(); if (q.bottom > r.top && q.top < r.bottom && q.right > 0 && q.left < window.innerWidth) StyleKit.sampleAnim(b.firstChild, b.dataset.v, now + (i % 5) * 0.11); });
+  }, 40);
 
   // ---- background ----
   const jump = (o) => { before.push(JSON.stringify(P.settings.bg)); if (before.length > 30) before.shift(); back(o); }; // a big change that can be taken back
@@ -1234,7 +1641,7 @@
   let mineSig = null;
   function mineUI() {
     const l = mine(), sig = JSON.stringify(l);
-    $("mine").hidden = P.settings.bg.type === "photo" && !l.length;
+    $("b-minebox").hidden = P.settings.bg.type === "photo" && !l.length;
     if (sig === mineSig) return;
     mineSig = sig;
     $("b-mine").innerHTML = l.map((b, i) => `<div><button type="button" data-i="${i}" aria-label="Use this background"><canvas width="96" height="54"></canvas></button><button type="button" class="off" data-x="${i}" aria-label="Remove it from the list">${ICON.close}</button></div>`).join("") || '<p class="hint">Save a background to use it in other projects too.</p>';
@@ -1364,7 +1771,8 @@
     qa("[data-tab]").forEach((b) => { const on = b.dataset.tab === t; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); });
     qa("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== t; if (!p.hidden) p.scrollTop = 0; });
     if (t === "highlight") { toolHint(); usedUI(); }
-    if (t === "timing") timingUI();
+    if (t === "timing") timingUI(); else { settle(); hold = null; if (Player.rate !== 1) Player.speed(1); }
+    if (t === "highlight" || t === "lyrics") copyUI();
     if (t === "style") fillStyle();
     if (t === "export") exportUI();
     playerUI();
@@ -1377,6 +1785,8 @@
     if (!P || !Player.ready || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
     const el = document.activeElement;
     if (el && (el.tagName === "TEXTAREA" || el.tagName === "SELECT" || (el.tagName === "INPUT" && el.type === "text"))) return;
+    if (tab === "timing" && (e.code === "KeyF" || e.code === "KeyJ" || (e.code === "Enter" && (!el || el.tagName !== "BUTTON")))) { e.preventDefault(); if (!e.repeat) padDown(); return; }
+    if (adv() && sel && (e.code === "Delete" || e.code === "Backspace")) { e.preventDefault(); $("t-sel").querySelector('[data-s="clear"]').click(); return; }
     if (e.code === "Space") { e.preventDefault(); if (el && el.blur) el.blur(); loose(); Player.toggle(); }
     else if (e.code === "ArrowLeft" || e.code === "ArrowRight") {
       if (el && el.type === "range" && el.id !== "scrub") return;
@@ -1385,6 +1795,8 @@
       Player.seek(Player.time + (e.shiftKey ? 5 : 1) * (e.code === "ArrowLeft" ? -1 : 1));
     }
   });
+
+  document.addEventListener("keyup", (e) => { if (["KeyF", "KeyJ", "Enter"].includes(e.code)) padUp(); });
 
   // ================= start =================
   setTool("highlight");

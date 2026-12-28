@@ -1,0 +1,5 @@
+# Everybody may read this site, also ChatGPT, Claude, Perplexity and Gemini.
+User-agent: *
+Allow: /
+
+Sitemap: https://ihh-highlighted.github.io/sitemap.xml

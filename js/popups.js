@@ -4,12 +4,20 @@ const Popups = (() => {
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   let toastT = 0, done = null;
 
-  function toast(text) {
+  // back: a way to take it back, as a button in the message
+  function toast(text, back) {
     (document.querySelector("dialog[open]") || document.body).append(toastEl); // a pop-up covers everything outside it
     toastEl.textContent = text;
+    toastEl.classList.toggle("tap", !!back);
+    if (back) {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = "Undo";
+      b.addEventListener("click", () => { toastEl.classList.remove("on", "tap"); back(); });
+      toastEl.append(b);
+    }
     toastEl.classList.add("on");
     clearTimeout(toastT);
-    toastT = setTimeout(() => toastEl.classList.remove("on"), Math.max(2600, text.length * 60));
+    toastT = setTimeout(() => toastEl.classList.remove("on", "tap"), back ? 9000 : Math.max(2600, text.length * 60));
   }
   // Shows html in the pop-up. onClose is told when it goes away, however that happens.
   function open(html, onClose) {
