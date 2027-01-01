@@ -3,14 +3,14 @@
 //   slides   the lyrics stand still, one block after another
 //   lines    a slide fills up line by line
 //   focus    the page glides to the line that is on, the others are dimmed
-// In the last three every slide or line gets its time by hand: at that moment it is there. Without a time it is not
-// shown (the very first one is there from the start).
+// In the last three every slide or line gets its time by hand in Timing, like a highlight: at that moment it starts to come in,
+// and `len` seconds later it is there. Without a time it is not shown (the very first one is there from the start).
 const Motion = (() => {
   const MODES = [
-    ["scroll", "Scroll", "One long page. It moves and zooms between the keyframes you set."],
-    ["slides", "Slides", "The lyrics stand still, one block after another. You set when each slide starts."],
-    ["lines", "Line by line", "Slides that fill up one line at a time. You set when each line comes in."],
-    ["focus", "Focus", "The line that is on stays in the middle, the others are dimmed. You set when each line is on."],
+    ["scroll", "Scroll", "One long page that you move"],
+    ["slides", "Slides", "A few lines at a time"],
+    ["lines", "Line by line", "Slides that fill up, one line at a time"],
+    ["focus", "Focus", "Only the line that is on is bright"],
   ];
   const TRANS = [["rise", "Lines rise in"], ["fade", "Fade"], ["push", "Push sideways"], ["up", "Push up"], ["zoom", "Zoom"], ["cut", "Cut"]];
 
@@ -46,7 +46,7 @@ const Motion = (() => {
   function plan(p, L) {
     const s = p.settings, mode = s.motion, lines = L.lines, real = lines.filter((l) => !l.blank);
     if (mode === "scroll" || !real.length) return null;
-    const sig = JSON.stringify([mode, s.slideLines, s.slideDur, p.cuts, p.cues]);
+    const sig = JSON.stringify([mode, s.slideLines, s.slideDur, p.cuts, p.cues, p.trimStart]);
     if (L.plan && L.planSig === sig) return L.plan;
     const box = L.h * 0.86, per = clamp(Math.min(s.slideLines, Math.floor(box / L.lh)), 1, 12);
     let cuts = autoCuts(lines, per);
@@ -56,7 +56,7 @@ const Motion = (() => {
       const first = lines.indexOf(real[0]);
       cuts = hand[0] === first ? hand : [first].concat(hand);
     }
-    const time = new Map(p.cues.map((c) => [c.at, c.time]));
+    const cue = new Map(p.cues.map((c) => [c.at, c]));
     const slides = cuts.map((c, n) => {
       const part = lines.slice(c, n + 1 < cuts.length ? cuts[n + 1] : lines.length);
       while (part[part.length - 1].blank) part.pop();
@@ -66,24 +66,41 @@ const Motion = (() => {
     const units = mode === "slides"
       ? slides.map((x) => ({ at: x.lines[0].start, text: x.lines[0].text, slide: x, line: x.lines[0] }))
       : real.map((l) => ({ at: l.start, text: l.text, slide: slides.find((x) => x.lines.includes(l)), line: l }));
-    units.forEach((u, i) => { u.i = i; u.time = time.has(u.at) ? time.get(u.at) : null; u.t = u.time !== null ? u.time : i ? null : -1e9; });
-
-    // what comes when. The change into something is over at its time, so it starts a little earlier.
-    const order = (list) => {
-      const o = list.filter((x) => x.t !== null).sort((a, b) => a.t - b.t);
-      o.forEach((x, i) => { x.dur = clamp(s.slideDur, 0.05, i ? Math.max(0.05, x.t - o[i - 1].t) : 9); x.from = x.t - x.dur; });
-      return o;
-    };
-    const P = { mode, slides, units, lines, real };
-    if (mode === "lines") {
-      slides.forEach((x) => {
-        const u = units.filter((q) => q.slide === x && q.t !== null);
-        x.t = u.length ? Math.min(...u.map((q) => q.t)) : null;
-      });
-      P.order = order(slides);
-    } else P.order = order(units);
+    units.forEach((u, i) => { const c = cue.get(u.at); u.i = i; u.time = c ? c.time : null; u.len = (c && c.len) || s.slideDur; });
+    const P = Object.assign(when(mode, slides, units, (u) => {
+      if (u.time === null) return { t: u.i ? null : START, len: 0.001 };
+      return u.time <= (p.trimStart || 0) + 0.001 ? { t: u.time - 1, len: 0.001 } : { t: u.time, len: u.len }; // from before the video starts: it is there already
+    }), { lines, real });
     L.plan = P; L.planSig = sig;
     return P;
+  }
+  const START = -1e9;
+  // What comes when. f(unit) -> { t: when it starts to come in (null: never), len: how long that takes }
+  function when(mode, slides, units, f) {
+    const S = slides.map((x) => Object.assign({}, x)), U = units.map((u) => Object.assign({}, u, { slide: S[u.slide.n] }, f(u)));
+    let order = U;
+    if (mode === "lines") { // a slide comes with its first line
+      S.forEach((x) => { const a = U.filter((q) => q.slide === x && q.t !== null).sort((c, d) => c.t - d.t)[0]; x.t = a ? a.t : null; x.len = a ? a.len : 0; });
+      order = S;
+    }
+    order = order.filter((x) => x.t !== null).sort((a, b) => a.t - b.t);
+    order.forEach((x, i) => { const next = order.slice(i + 1).find((q) => q.t > x.t); x.dur = Math.min(x.len, next ? Math.max(0.05, next.t - x.t) : 60); }); // the next one does not wait
+    return { mode, slides: S, units: U, order };
+  }
+
+  // The change to the next slide or line, to show it in the preview while the movement is chosen. i: the unit that is looked at,
+  // sec: since it began. null: it is over, or there is nothing to change to.
+  const demoOf = (M, i, s) => {
+    const n = M.units.length, a = i + 1 < n ? i : i - 1, d = s.slideDur, now = { t: START, len: 0.001 }, no = { t: null, len: 0 };
+    if (a < 0) return null;
+    if (M.mode === "slides") return { long: 0.9 + d, f: (u) => (u.i === a ? now : u.i === a + 1 ? { t: 0.3, len: d } : no) };
+    if (M.mode === "focus") return { long: 1.8 + 2 * d, f: (u) => (u.i === a ? now : u.i <= a + 2 && u.i > a ? { t: 0.3 + (u.i - a - 1) * (d + 0.5), len: d } : no) };
+    const A = M.units[i].slide, B = M.slides[A.n + 1] || null, list = M.units.filter((u) => u.slide === (B || A)), gap = Math.max(0.45, d);
+    return { long: 0.9 + d + list.length * gap, f: (u) => (u.slide === A && B ? now : u.slide === (B || A) ? { t: 0.3 + list.indexOf(u) * gap, len: d } : no) };
+  };
+  function demo(M, i, sec, s, L) {
+    const d = demoOf(M, i, s);
+    return d && sec < d.long ? pose(Object.assign(when(M.mode, M.slides, M.units, d.f), { lines: M.lines, real: M.real }), sec, s, L, {}) : null;
   }
 
   // the unit that is on at time t (-1 = nothing yet)
@@ -102,24 +119,24 @@ const Motion = (() => {
       let mid = P.real[0].y, n = -1;
       if (o.page != null) mid = P.units[o.page].line.y;
       else {
-        while (n + 1 < R.length && t >= R[n + 1].from) n++;
-        if (n >= 0) { const a = n ? R[n - 1].line.y : P.real[0].y; mid = a + (R[n].line.y - a) * inOut((t - R[n].from) / R[n].dur); }
+        while (n + 1 < R.length && t >= R[n + 1].t) n++;
+        if (n >= 0) { const a = n ? R[n - 1].line.y : P.real[0].y; mid = a + (R[n].line.y - a) * inOut((t - R[n].t) / R[n].dur); }
       }
       const dim = o.page != null || o.whole ? 0 : s.lineDim / 100;
       return [{ mid, k: 1, x: 0, y: 0, items: P.real.map((line) => {
         let lit = 0;
-        if (n >= 0) { const p = smooth((t - R[n].from) / R[n].dur); lit = line === R[n].line ? p : n && line === R[n - 1].line ? 1 - p : 0; } else lit = line === P.real[0] ? 1 : 0;
+        if (n >= 0) { const p = smooth((t - R[n].t) / R[n].dur); lit = line === R[n].line ? p : n && line === R[n - 1].line ? 1 - p : 0; } else lit = line === P.real[0] ? 1 : 0;
         return { line, a: 1 - dim * (1 - lit), dx: 0, dy: 0 };
       }) }];
     }
     if (o.page != null) return all(P.units[o.page].slide);
     const R = P.order, slideOf = (x) => x.slide || x;
     let n = -1;
-    while (n + 1 < R.length && t >= R[n + 1].from) n++;
+    while (n + 1 < R.length && t >= R[n + 1].t) n++;
     if (o.whole) { const u = on(P, t); return all(u < 0 ? P.slides[0] : P.units[u].slide); }
     if (n < 0) return [];
 
-    const S = slideOf(R[n]), p = R[n].t < -1e8 ? 1 : clamp((t - R[n].from) / R[n].dur, 0, 1), O = n ? slideOf(R[n - 1]) : null, tr = s.slideTrans, groups = [];
+    const S = slideOf(R[n]), p = clamp((t - R[n].t) / R[n].dur, 0, 1), O = n ? slideOf(R[n - 1]) : null, tr = s.slideTrans, groups = [];
     const items = (G, fn) => {
       const shown = P.mode === "slides" ? null : P.units.filter((u) => u.slide === G);
       const last = shown && shown.filter((u) => u.t !== null && u.t <= t + 0.001).sort((a, b) => a.t - b.t).pop();
@@ -128,8 +145,8 @@ const Motion = (() => {
         if (shown) {
           const u = shown.find((q) => q.line === line);
           if (u.t === null) it.a = 0;
-          else if (u.t > G.t + 0.001) { const r = clamp((t - (u.t - 0.35)) / 0.35, 0, 1); it.a = smooth(r); it.dy = (1 - out3(r)) * lh * 0.35; }
-          if (last && last !== u && u.t !== null && u.t < last.t) it.a *= 1 - (s.lineDim / 100) * smooth((t - last.t + 0.35) / 0.35);
+          else if (u.t > G.t + 0.001) { const r = clamp((t - u.t) / u.len, 0, 1); it.a = smooth(r); it.dy = (1 - out3(r)) * lh * 0.35; }
+          if (last && last !== u && u.t !== null && u.t < last.t) it.a *= 1 - (s.lineDim / 100) * smooth((t - last.t) / last.len);
         }
         if (fn) fn(it, j, G.lines.length);
         return it;
@@ -173,5 +190,17 @@ const Motion = (() => {
     }
   }
 
-  return { MODES, TRANS, plan, on, pose, sample };
+  // the same for the changes between slides: three small slides, moved by the real thing
+  const FAKE = (() => {
+    const wd = [96, 70, 84, 64, 92, 78], slides = [0, 1, 2].map((n) => ({ n, k: 1, mid: 0, lines: [0, 1, 2].map((j) => ({ y: (j - 1) * 17, w: wd[(n % 2) * 3 + j] })) }));
+    return when("slides", slides, slides.map((x, i) => ({ i, slide: x })), (u) => (u.i ? { t: u.i * 1.2 - 0.6, len: 0.55 } : { t: START, len: 0.001 }));
+  })();
+  function sampleChange(cv, tr, t) {
+    const x = cv.getContext("2d"), W = cv.width, H = cv.height;
+    x.globalAlpha = 1; x.fillStyle = "#17171a"; x.fillRect(0, 0, W, H); x.fillStyle = "#fff";
+    pose(FAKE, t % 2.4, { slideTrans: tr, lineDim: 0 }, { w: W, h: H, lh: 17 }, {}).forEach((G) => G.items.forEach((it) => { x.globalAlpha = 0.85 * it.a; x.fillRect(W / 2 + G.x + (-48 + it.dx) * G.k, H / 2 + G.y + (it.line.y + it.dy) * G.k - 4, it.line.w * G.k, 8 * G.k); }));
+    x.globalAlpha = 1;
+  }
+
+  return { MODES, TRANS, plan, on, pose, demo, demoLong: (M, i, s) => { const d = demoOf(M, i, s); return d ? d.long : 0; }, sample, sampleChange };
 })();

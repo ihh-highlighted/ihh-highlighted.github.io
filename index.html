@@ -18,14 +18,14 @@
   <meta property="og:image:height" content="720">
   <meta property="og:image:alt" content="A verse with every rhyme highlighted in its own color">
   <meta name="twitter:card" content="summary_large_image">
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"ihh_highlighted","alternateName":["Rhyme Scheme Video Maker","ihh_highlighted rhyme scheme maker"],"url":"https://ihh-highlighted.github.io/","image":"https://ihh-highlighted.github.io/assets/example.png","description":"Free rhyme scheme video maker: paste lyrics, highlight the rhymes in color, time every highlight to the song and export a video. No sign-up, and the watermark can be removed for free.","featureList":["Highlight and underline rhymes, also single syllables","Timeline with the waveform of the song and a block for each highlight","Tap along with the song to set the times","Copy lines with their highlights","17 highlight looks and 27 highlight animations","16:9 and 9:16 video, up to 1080p and 60 frames per second","Watermark can be removed for free"],"applicationCategory":"MultimediaApplication","operatingSystem":"Any","browserRequirements":"Requires JavaScript","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"creator":{"@type":"Organization","name":"ihh_highlighted","logo":"https://ihh-highlighted.github.io/assets/icon-512.png","sameAs":["https://www.youtube.com/@IHH_HIGHLIGHTED","https://www.instagram.com/ihh_highlighted/"]}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"ihh_highlighted","alternateName":["Rhyme Scheme Video Maker","ihh_highlighted rhyme scheme maker"],"url":"https://ihh-highlighted.github.io/","image":"https://ihh-highlighted.github.io/assets/example.png","description":"Free rhyme scheme video maker: paste lyrics, highlight the rhymes in color, time every highlight to the song and export a video. No sign-up, and the watermark can be removed for free.","featureList":["Highlight and underline rhymes, also single syllables","Splits English and Hindi words (in English letters) into syllables","Timeline with the waveform of the song and a block for each highlight","Tap along with the song to set the times","Copy lines with their highlights","17 highlight looks and 27 highlight animations","16:9 and 9:16 video, up to 1080p and 60 frames per second","Watermark can be removed for free"],"applicationCategory":"MultimediaApplication","operatingSystem":"Any","browserRequirements":"Requires JavaScript","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"creator":{"@type":"Organization","name":"ihh_highlighted","logo":"https://ihh-highlighted.github.io/assets/icon-512.png","sameAs":["https://www.youtube.com/@IHH_HIGHLIGHTED","https://www.instagram.com/ihh_highlighted/"]}}</script>
   <meta name="theme-color" content="#000000">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="ihh_highlighted">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="css/app.css?v=8">
+  <link rel="stylesheet" href="css/app.css?v=11">
 </head>
 <body>
 
@@ -38,6 +38,7 @@
       <div class="hero-act">
         <button type="button" id="new" class="btn main" data-icon="plus">New project</button>
         <button type="button" id="open-file" class="btn" data-icon="file">Open file</button>
+        <button type="button" id="tutorial" class="btn" data-icon="play">Tutorial</button>
         <input type="file" id="file-in" accept=".json,.txt,application/json,text/plain" hidden>
       </div>
     </header>
@@ -51,7 +52,7 @@
       <h2>How to make a rhyme scheme video</h2>
       <ol class="how">
         <li><b>Lyrics</b>Paste the lyrics. Add your song too, if you like.</li>
-        <li><b>Highlight</b>Tap a word, or drag over a part of it. Give every rhyme sound its own color. One word can have several.</li>
+        <li><b>Highlight</b>Tap a word, or drag below a part of it. Give every rhyme sound its own color. One word can have several.</li>
         <li><b>Timing</b>Press play and tap along, or place the highlights on a timeline.</li>
         <li><b>Export</b>Save the video and post it.</li>
       </ol>
@@ -65,10 +66,10 @@
     <section class="faq" aria-label="Questions">
       <h2>Questions</h2>
       <details><summary>What is a rhyme scheme?</summary><p>The pattern of the rhymes in a verse. In poems it is written with letters, like ABAB, where lines with the same letter rhyme. In rap many rhymes are inside the lines, so it is easier to see when every rhyme sound has its own color. <a href="what-is-a-rhyme-scheme/">See examples in color</a></p></details>
-      <details><summary>Does it find the rhymes for me?</summary><p>No, you highlight them yourself. That way the video shows the rhymes the way you hear them, also the ones a computer misses.</p></details>
+      <details><summary>Does it find the rhymes for me?</summary><p>No, you highlight them yourself. It can split the words into syllables for you, so one tap takes a whole syllable. That way the video shows the rhymes the way you hear them, also the ones a computer misses.</p></details>
       <details><summary>Is it free?</summary><p>Yes, all of it. There is no sign-up, no paid version and no limit on how many videos you make.</p></details>
       <details><summary>Can I remove the watermark?</summary><p>Yes, for free. Open Export and switch off the ihh_highlighted logo. It asks you to keep it, because the logo is how other people find this tool, but it is your choice.</p></details>
-      <details><summary>How do I time the highlights to the song?</summary><p>In Timing, press play and tap the button when you hear each rhyme. In the advanced mode you see the song as a waveform with a block for each highlight above it. Drag a block to move it, drag its ends to change its length.</p></details>
+      <details><summary>How do I time the highlights to the song?</summary><p>In Timing, press play and tap the button when you hear each rhyme. In the advanced mode you see the song as a waveform with a block for each highlight above it. Drag a block to move it, drag its ends to change its length. Slides and lines are timed the same way. Or show all highlights from the start with one switch.</p></details>
       <details><summary>The hook comes back. Do I highlight it again?</summary><p>No. Use “Copy with highlights”. The same lines get the same colors in one tap.</p></details>
       <details><summary>Do I need the song?</summary><p>No. You can add an audio file like MP3, M4A or WAV, or make a video without sound and choose how long it is.</p></details>
       <details><summary>Can I make Shorts, Reels and TikToks?</summary><p>Yes. Choose 16:9 for a normal YouTube video, or 9:16 for Shorts, Reels and TikTok. The quality goes up to 1080p with 60 frames per second.</p></details>
@@ -130,6 +131,11 @@
             <button type="button" class="nudge" data-skip="0.1" aria-label="0.1 seconds forward" data-icon="next"></button>
           </div>
           <div class="kfrow"><span class="kfstat" id="kf-stat" role="status"></span><div class="kfbar" id="kfbar" title="Tap a mark to jump to it"></div></div>
+          <div class="kfcue" id="kf-cue">
+            <button type="button" class="btn icon" id="cue-prev" aria-label="One back" data-icon="back"></button>
+            <span id="cue-text"></span>
+            <button type="button" class="btn icon" id="cue-next" aria-label="One forward" data-icon="next"></button>
+          </div>
           <div class="kfact">
             <button type="button" class="btn icon" id="kf-undo" aria-label="Undo keyframe change" data-icon="undo"></button>
             <button type="button" class="btn icon" id="kf-redo" aria-label="Redo keyframe change" data-icon="redo"></button>
@@ -137,11 +143,6 @@
             <button type="button" class="btn" id="kf-del"></button>
           </div>
           <label class="kfsize" id="kf-size"><span>Size <b id="v-zoom">100%</b></span><input type="range" id="zoom" min="40" max="300" step="1" value="100"></label>
-          <div class="kfcue" id="kf-cue">
-            <button type="button" class="btn icon" id="cue-prev" aria-label="One back" data-icon="back"></button>
-            <span id="cue-text"></span>
-            <button type="button" class="btn icon" id="cue-next" aria-label="One forward" data-icon="next"></button>
-          </div>
         </div>
         <p class="addsong" id="add-line" hidden>No song yet. <button type="button" class="link" data-song>Click here to add one</button></p>
       </section>
@@ -158,6 +159,7 @@
 
         <!-- lyrics -->
         <div class="pane" data-pane="lyrics">
+          <button type="button" class="q" data-help aria-label="How this works">?</button>
           <textarea id="lyrics" placeholder="Paste or write the lyrics here" aria-label="Lyrics" spellcheck="false"></textarea>
           <div class="copyrow"><button type="button" class="btn" data-copy data-icon="copy">Copy with highlights</button><button type="button" class="btn" data-paste hidden data-icon="paste"><span></span></button></div>
         </div>
@@ -167,12 +169,19 @@
           <div class="again" id="again" hidden>
             <span class="again-icon" data-icon="copy"></span><p><b></b></p><button type="button" class="btn main" id="again-go">Same colors</button><button type="button" class="btn icon quiet" id="again-no" aria-label="Not now" data-icon="close"></button>
           </div>
-          <div class="seg" id="tools">
-            <button type="button" data-v="highlight">Highlight</button>
-            <button type="button" data-v="underline"><u>U</u>nderline</button>
-            <button type="button" data-v="clear">Clear</button>
+          <div class="top">
+            <div class="seg" id="tools">
+              <button type="button" data-v="highlight">Highlight</button>
+              <button type="button" data-v="underline"><u>U</u>nderline</button>
+              <button type="button" data-v="clear">Clear</button>
+            </div>
+            <button type="button" class="q" data-help aria-label="How this works">?</button>
           </div>
-          <span class="lab">Color for highlights and underlines</span>
+          <div class="syl">
+            <label class="switch"><input type="checkbox" role="switch" id="syl-on"><span>Split words into syllables<small id="syl-note">Then one tap takes one syllable</small></span></label>
+            <div class="syl-row" id="syl-row" hidden><div class="syl-word" id="syl-word"></div><button type="button" class="btn" id="syl-fix">Fix</button></div>
+          </div>
+          <span class="lab" id="color-lab">Color for highlights and underlines</span>
           <div class="swatches" id="colors" role="group" aria-label="Color"></div>
           <div class="usedrow"><button type="button" class="btn" id="drop" data-icon="dropper">Pick from the video</button><div class="used" id="used" role="group" aria-label="Colors used in this video"></div></div>
           <p class="note" id="tool-hint"></p>
@@ -186,6 +195,12 @@
 
         <!-- timing: everything by hand -->
         <div class="pane" data-pane="timing">
+          <div class="top">
+            <div class="seg" id="t-what" role="group" aria-label="What gets its times"><button type="button" data-v="highlights">Highlights</button><button type="button" data-v="lines">Lines</button></div>
+            <label class="switch" id="t-zero-row"><input type="checkbox" role="switch" id="t-zero"><span>All highlights from the start<small id="t-zero-note"></small></span></label>
+            <button type="button" class="q" data-help aria-label="How this works">?</button>
+          </div>
+          <p class="hint" id="t-note" hidden></p>
           <div class="empty" id="t-empty"></div>
           <div class="t-body" id="t-body">
             <div class="t-top">
@@ -224,8 +239,8 @@
             </div>
             <div id="t-list" class="t-list"></div>
             <div class="t-tools">
-              <label class="switch" id="t-auto-row"><input type="checkbox" role="switch" id="t-auto"><span>Go to the next word after Set</span></label>
-              <label class="switch" id="t-kf-row"><input type="checkbox" role="switch" id="t-kf"><span id="t-kf-name"></span></label>
+              <label class="switch" id="t-auto-row"><input type="checkbox" role="switch" id="t-auto"><span>Go to the next one after Set</span></label>
+              <label class="switch" id="t-kf-row"><input type="checkbox" role="switch" id="t-kf"><span>Show the keyframes here too</span></label>
               <div class="row spread"><span class="lab">Move all times</span><div class="step"><button type="button" class="btn" data-all="-0.05" aria-label="All a little earlier">−</button><span id="t-moved">0.05 s</span><button type="button" class="btn" data-all="0.05" aria-label="All a little later">+</button></div></div>
               <button type="button" class="link start" id="t-clear">Clear all times</button>
             </div>
@@ -234,6 +249,7 @@
 
         <!-- trim -->
         <div class="pane" data-pane="trim">
+          <div class="top"><p class="hint" id="trim-hint"></p><button type="button" class="q" data-help aria-label="How this works">?</button></div>
           <div class="t-body" id="trim-silent" hidden>
             <label class="slide"><span>Video length <b id="v-length"></b></span><input type="range" id="t-length" min="1" max="300" step="1"></label>
             <div class="lenrow">
@@ -255,6 +271,7 @@
 
         <!-- style: every group is a dropdown, one open at a time -->
         <div class="pane" data-pane="style">
+          <div class="top"><p class="hint">Tap a group to open it.</p><button type="button" class="q" data-help aria-label="How this works">?</button></div>
           <section class="acc" data-acc="looks">
             <button type="button" class="acc-head"><span class="acc-icon"><canvas id="look-now" width="76" height="76"></canvas></span><span class="acc-meta"><small>Highlight and underline</small><b id="sum-look"></b></span></button>
             <div class="acc-body" hidden>
@@ -306,21 +323,35 @@
             </div>
           </section>
           <section class="acc" data-acc="motion">
-            <button type="button" class="acc-head"><span class="acc-icon" data-icon="motion"></span><span class="acc-meta"><small>Lyrics movement</small><b id="sum-motion"></b></span></button>
+            <button type="button" class="acc-head"><span class="acc-icon" data-icon="motion"></span><span class="acc-meta"><small>Slides and movement</small><b id="sum-motion"></b></span></button>
             <div class="acc-body" hidden>
               <div class="modes" id="modes"></div>
-              <p class="hint" id="mode-hint"></p>
-              <label class="switch" id="ease-row"><input type="checkbox" role="switch" id="s-ease"><span>Soft start and stop at every keyframe</span></label>
-              <div class="grp" id="slide-set">
-                <label class="slide"><span>Lines on a slide <b id="v-lines"></b></span><input type="range" id="s-lines" min="1" max="12"></label>
-                <label class="pick"><span class="lab">Change between slides</span><select id="s-trans"></select></label>
+              <div class="grp" id="scroll-set">
+                <p class="hint">Drag the lyrics to a place in the video, go to a time and tap <b>Add keyframe</b>. The page moves from one keyframe to the next.</p>
+                <label class="switch"><input type="checkbox" role="switch" id="s-ease"><span>Soft start and stop at every keyframe</span></label>
               </div>
-              <label class="slide" id="dur-row"><span>The change takes <b id="v-dur"></b></span><input type="range" id="s-dur" min="0.1" max="1.5" step="0.05"></label>
-              <label class="slide" id="dim-row"><span>Dim the other lines <b id="v-dim"></b></span><input type="range" id="s-dim" min="0" max="90" step="5"></label>
-              <div class="grp" id="split-set">
-                <div class="row spread"><b id="split-count"></b><button type="button" class="btn" id="split-auto">Split automatically</button></div>
-                <p class="hint">Tap between two lines to start a new slide there. Join puts a slide together with the one above it.</p>
-                <div id="splits" class="splits"></div>
+              <div class="stps" id="slide-set">
+                <section class="stp" id="stp-lines">
+                  <h3>Lines on a slide</h3>
+                  <div class="count4"><button type="button" class="btn" id="lines-less" aria-label="One line less">−</button><b id="v-lines"></b><button type="button" class="btn" id="lines-more" aria-label="One line more">+</button><span id="split-count"></span></div>
+                  <button type="button" class="link start" id="split-open" aria-expanded="false"></button>
+                  <div class="grp" id="split-set" hidden>
+                    <p class="hint">This is what is on each slide. Tap a slide to see it in the video.</p>
+                    <div id="splits" class="splits"></div>
+                    <button type="button" class="btn" id="split-auto">Split them automatically again</button>
+                  </div>
+                </section>
+                <section class="stp">
+                  <h3 id="change-name"></h3>
+                  <div class="tiles three" id="s-trans"></div>
+                  <label class="slide"><span>It takes <b id="v-dur"></b></span><input type="range" id="s-dur" min="0.1" max="1.5" step="0.05"></label>
+                  <label class="slide" id="dim-row"><span>Dim the other lines <b id="v-dim"></b></span><input type="range" id="s-dim" min="0" max="90" step="5"></label>
+                </section>
+                <section class="stp">
+                  <h3 id="when-name"></h3>
+                  <p class="hint" id="when-text"></p>
+                  <button type="button" class="btn main" id="when-go" data-icon="clock"><span></span></button>
+                </section>
               </div>
             </div>
           </section>
@@ -430,6 +461,7 @@
 
         <!-- export -->
         <div class="pane" data-pane="export">
+          <div class="top"><p class="hint">Is everything ready?</p><button type="button" class="q" data-help aria-label="How this works">?</button></div>
           <ul class="ready" id="ready"></ul>
           <span class="lab">Quality</span>
           <div class="sizes" id="sizes" role="group" aria-label="Quality">
@@ -463,20 +495,22 @@
   <dialog id="dlg" class="dlg"></dialog>
   <div id="toast" class="toast" role="status"></div>
 
-  <script src="js/brand.js?v=8"></script>
-  <script src="js/anims.js?v=8"></script>
-  <script src="js/styles.js?v=8"></script>
-  <script src="js/back.js?v=8"></script>
-  <script src="js/textmap.js?v=8"></script>
-  <script src="js/motion.js?v=8"></script>
-  <script src="js/stage.js?v=8"></script>
-  <script src="js/store.js?v=8"></script>
-  <script src="js/player.js?v=8"></script>
-  <script src="js/timeline.js?v=8"></script>
-  <script src="js/exporter.js?v=8"></script>
-  <script src="js/popups.js?v=8"></script>
-  <script src="js/colorpick.js?v=8"></script>
-  <script src="js/copylines.js?v=8"></script>
-  <script src="js/app.js?v=8"></script>
+  <script src="js/brand.js?v=11"></script>
+  <script src="js/anims.js?v=11"></script>
+  <script src="js/styles.js?v=11"></script>
+  <script src="js/back.js?v=11"></script>
+  <script src="js/textmap.js?v=11"></script>
+  <script src="js/motion.js?v=11"></script>
+  <script src="js/stage.js?v=11"></script>
+  <script src="js/store.js?v=11"></script>
+  <script src="js/player.js?v=11"></script>
+  <script src="js/timeline.js?v=11"></script>
+  <script src="js/exporter.js?v=11"></script>
+  <script src="js/popups.js?v=11"></script>
+  <script src="js/tutorial.js?v=11"></script>
+  <script src="js/syllables.js?v=11"></script>
+  <script src="js/colorpick.js?v=11"></script>
+  <script src="js/copylines.js?v=11"></script>
+  <script src="js/app.js?v=11"></script>
 </body>
 </html>

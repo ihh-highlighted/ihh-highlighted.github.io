@@ -143,16 +143,23 @@ const Timeline = (() => {
     // the blocks
     shownBlocks = rows(H.blocks());
     x.textBaseline = "middle"; x.textAlign = "left";
+    // A slide or line has its words next to its block, in the room up to the next one: a line is much longer than it takes to come in
+    const tail = (k) => { const next = shownBlocks.filter((q) => q !== k && q.a >= k.b - 0.003).reduce((v, q) => Math.min(v, q.a), to); return xOf(next); };
     const paint = (k) => {
       const l = xOf(k.a), r = xOf(k.b), ww = Math.max(2, r - l), on = k.h.id === sel, live = now >= k.a && now < k.b;
-      if (r < -30 || l > W + 30) return;
+      if ((k.h.unit ? tail(k) : r) < -30 || l > W + 30) return;
       box(l + 0.5, k.y, Math.max(2, ww - 1), k.hh, 5);
       x.globalAlpha = on || live || !sel ? 1 : 0.82; x.fillStyle = k.h.color; x.fill();
       if (k.h.type === "underline") { x.save(); x.clip(); x.fillStyle = "#1a1a1c"; x.globalAlpha = 0.72; x.fillRect(l, k.y, ww, k.hh - 7); x.restore(); }
       x.lineWidth = 1; x.strokeStyle = "rgba(255,255,255,0.35)"; x.stroke();
       x.globalAlpha = 1;
       x.font = "600 13px system-ui, Roboto, sans-serif";
-      const lo = Math.max(l + 7, 5), px = r - lo - 6, txt = px > 9 ? clip(H.word(k.h), px) : "";
+      if (k.h.unit) {
+        const e = tail(k), lo = Math.max(r + (on ? 18 : 7), 5), txt = e - lo > 30 ? clip(H.word(k.h), e - lo - 6) : "";
+        x.globalAlpha = 0.16; x.fillStyle = "#ffffff"; x.fillRect(r, k.y + k.hh - 2, Math.max(0, e - r - 2), 2); x.globalAlpha = 1;
+        if (txt) { x.fillStyle = live || on || (now >= k.a && xOf(now) < e) ? "#ffffff" : "#c8c8cc"; x.fillText(txt, lo, k.y + k.hh / 2); }
+      }
+      const lo = Math.max(l + 7, 5), px = r - lo - 6, txt = !k.h.unit && px > 9 ? clip(H.word(k.h), px) : "";
       if (txt) { x.fillStyle = k.h.type === "underline" ? "#ffffff" : StyleKit.textOn(k.h.color); x.fillText(txt, lo, k.y + k.hh / 2); }
       if (on) {
         x.lineWidth = 2; x.strokeStyle = "#ffffff"; box(l, k.y - 1, ww, k.hh + 2, 6); x.stroke();

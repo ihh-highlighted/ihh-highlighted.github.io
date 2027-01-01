@@ -121,7 +121,8 @@ const Store = (() => {
       const a = Math.round(num(h.startIdx, 0, lyrics.length, -1)), b = Math.round(num(h.endIdx, 0, lyrics.length, -1));
       TextMap.segments(lyrics, a, b).forEach(([x, y]) => {
         const o = { id: uid(), type: h.type === "underline" ? "underline" : "highlight", startIdx: x, endIdx: y, color: hex(h.color, "#FF007F") };
-        const at = num(h.startTime, 0, 36000, null), len = num(h.animDuration, 0.01, 600, null);
+        const own = h.was === undefined ? [h.startTime, h.animDuration] : h.was || []; // was: see outside
+        const at = num(own[0], 0, 36000, null), len = num(own[1], 0.01, 600, null);
         if (at !== null) { o.startTime = at; if (len !== null) o.animDuration = len; }
         if (Anims.has(h.fx)) o.fx = h.fx; // an animation of its own
         highlights.push(o);
@@ -135,15 +136,26 @@ const Store = (() => {
     // the times of slides and lines, and where slides start: kept at the first letter of a lyric line
     const starts = new Set([0]);
     for (let i = lyrics.indexOf("\n"); i >= 0; i = lyrics.indexOf("\n", i + 1)) starts.add(i + 1);
-    const cues = [];
-    (Array.isArray(p.cues) ? p.cues : []).forEach((c) => { if (c && starts.has(c.at) && num(c.time, 0, 36000, null) !== null && !cues.some((q) => q.at === c.at)) cues.push({ at: c.at, time: c.time }); });
-    const cuts = Array.isArray(p.cuts) ? p.cuts.filter((c) => starts.has(c)) : [];
+    const cuts = Array.isArray(p.cuts) ? p.cuts.filter((c) => starts.has(c)) : [], cues = [];
+    (Array.isArray(p.cues) ? p.cues : []).forEach((c) => { if (c && starts.has(c.at) && num(c.time, 0, 36000, null) !== null && !cues.some((q) => q.at === c.at)) cues.push({ at: c.at, time: c.time, len: num(c.len, 0.01, 60, null) }); });
+    // Before 2027 the time of a slide or line was when it had come in. Now it is when it starts to, like for a highlight, and `len`
+    // is how long it takes. This moves the old ones, so the video stays the same.
+    cues.sort((a, b) => a.time - b.time);
+    const there = cues.map((c) => c.time), begin = num(p.trimStart, 0, 36000, 0);
+    cues.forEach((c, i) => {
+      if (c.len !== null) return;
+      const top = !c.at || cuts.includes(c.at) || !lyrics.slice(lyrics.lastIndexOf("\n", c.at - 2) + 1, c.at).trim(); // the first line of a slide took longer than the others
+      const len = Math.max(0.05, Math.min(settings.motion === "lines" && !top ? 0.35 : settings.slideDur, i ? there[i] - there[i - 1] : 9));
+      c.len = Math.round(len * 1000) / 1000;
+      if (c.time > begin) c.time = Math.round(Math.max(0, c.time - len) * 1000) / 1000;
+    });
     const now = new Date().toISOString();
     return {
       id: typeof p.id === "string" && /^[\w-]{3,60}$/.test(p.id) ? p.id : uid(),
       title: String(p.title || "Untitled").slice(0, 120),
       format: p.format === "tall" ? "tall" : "wide",
       mark: p.mark !== false, // the ihh_highlighted mark in the video
+      allStart: p.allStart === true, // every highlight is there from the first picture on. Their own times are kept for later
       lyrics, settings, highlights, points, cues, cuts: cuts.length ? cuts : null,
       trimStart: num(p.trimStart, 0, 36000, 0),
       trimEnd: num(p.trimEnd, 0, 36000, 0),
@@ -254,7 +266,7 @@ const Store = (() => {
   const dataUrl = (type, data) => "data:" + type + ";base64," + data;
   async function outside(p, credit) {
     const s = p.settings, wide = Object.assign({}, p, { format: "wide" }), L = Stage.measure(wide), shift = Stage.outsideShift(L);
-    const line = (at) => L.lines.find((l) => l.start === at), pic = s.bg.type === "photo" ? await photo(p.id).catch(() => null) : null;
+    const free = Stage.still(p), line = (at) => L.lines.find((l) => l.start === at), pic = s.bg.type === "photo" ? await photo(p.id).catch(() => null) : null;
     let bgColor = s.bg.color, bgImage = "";
     if (!Back.plain(s.bg)) { // the other editor does not know these: it gets the finished picture
       const c = document.createElement("canvas");
@@ -269,10 +281,12 @@ const Store = (() => {
         hlStyle: ["marker", "glass", "doodle"].includes(s.hlStyle) ? s.hlStyle : "solid", bgColor, bgImage, bgImageEffect: "plain", marginLeftPercent: s.margin, marginRightPercent: s.margin, textStyle: "flat",
         hlAnim: s.wipe ? "wipe" : "none", hlAnimBy: "length", hlAnimLen: s.wipeLen, hlSmooth: false, motion: ({ lines: "reveal", focus: "follow" })[s.motion] || s.motion, lineDim: s.motion === "slides" ? 0 : s.lineDim,
       }),
-      highlights: p.highlights.map((h) => Object.assign({}, h, { anim: (h.fx || s.anim) !== "none" ? "wipe" : "none", timestamp: h.startTime || 0 }, Stage.timed(h) ? { animDuration: Stage.long(h) } : null)),
+      allStart: !!p.allStart,
+      // Highlights that need no time are written with 0 seconds, so they are there in the other editor too. was: their own time
+      highlights: p.highlights.map((h) => Object.assign({}, h, { anim: (h.fx || s.anim) !== "none" ? "wipe" : "none", timestamp: h.startTime || 0 }, Stage.timed(h) ? { animDuration: Stage.long(h) } : null, free ? { anim: "none", timestamp: 0, startTime: 0, animDuration: 0.01, was: Stage.timed(h) ? [h.startTime, Stage.long(h)] : null } : null)),
       keyframes: (p.points.some((k) => k.time <= p.trimStart + Stage.NEAR) ? [] : [{ time: p.trimStart, down: 0 }]).concat(p.points).map((k, i) => ({ id: "kf_" + i, time: k.time, scrollY: (Stage.yOf(k, L) + shift) })),
       slides: p.cuts ? { cuts: p.cuts.map(line).filter(Boolean).map((l) => ({ i: l.n, text: l.text })) } : null,
-      wordTimings: (s.motion === "scroll" ? [] : p.cues).reduce((o, c) => Object.assign(o, { [c.at]: c.time }), {}),
+      wordTimings: (s.motion === "scroll" ? [] : p.cues).reduce((o, c) => Object.assign(o, { [c.at]: c.time + (c.len || 0) }), {}), // there it is when it has come in
       own: s, points: p.points, cues: p.cues, cuts: p.cuts, photo: pic ? dataUrl("image/jpeg", await base64(pic)) : "",
       trimStart: p.trimStart, trimEnd: p.trimEnd, videoLen: p.videoLen, createdAt: p.createdAt, updatedAt: p.updatedAt,
     };

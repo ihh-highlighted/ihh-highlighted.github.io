@@ -142,6 +142,9 @@ const Stage = (() => {
     const off = Math.min(1, Math.max(0, (t - h.startTime - len - s.afterWait) / 0.4)), a = s.after === "leave" ? 1 - off : 1 - off * (1 - s.afterDim / 100);
     return a > 0.003 ? { u: Anims.ease(s.animEase, u), a } : GONE;
   }
+  // Highlights that need no time: all of them when the project says "from the start". Line by line also when none of them has a
+  // time, then each one comes in with its line.
+  const still = (p) => !!p.allStart || (p.settings.motion === "lines" && !p.highlights.some(timed));
   // Every piece of a highlight: its letters inside one word. f(row, word, x1, x2, seed, first letter, end)
   function pieces(rows, a, b, f) {
     for (const l of rows) {
@@ -239,14 +242,28 @@ const Stage = (() => {
     }));
     ctx.letterSpacing = "0px";
   }
+  // Dotted lines where the syllables of a word meet, only in the editor. Dark and light take turns, so they can be seen on every color.
+  //   at: the letters in front of which there is one
+  function dotted(ctx, rows, at) {
+    rows.forEach((l) => {
+      const fs = l.highlightHeight / 0.86, w = Math.max(1.5, fs * 0.055), step = fs * 0.1, top = l.highlightTop - fs * 0.08, n = Math.round((l.highlightHeight + fs * 0.2) / step);
+      at.forEach((i) => {
+        if (i <= l.startIdx || i >= l.endIdx) return;
+        const x = l.xs[i - l.startIdx] - w / 2;
+        for (let k = 0; k < n; k++) { ctx.fillStyle = k % 2 ? "#ffffff" : "#000000"; ctx.fillRect(x, top + k * step, w, step); }
+      });
+    });
+  }
   const BLEND = { multiply: "multiply", screen: "screen", overlay: "overlay", difference: "difference" };
+  // h: a highlight, or a whole line (h.unit)
   function outline(ctx, rows, h, k) {
-    rows.forEach((l) => l.words.forEach((w) => {
+    rows.forEach((l) => (h.unit ? (l.words.length ? [{ startIdx: l.startIdx, endIdx: l.endIdx }] : []) : l.words).forEach((w) => {
       const a = Math.max(h.startIdx, w.startIdx), b = Math.min(h.endIdx, w.endIdx);
       if (a >= b) return;
       const under = h.type === "underline", x1 = l.xs[a - l.startIdx] - 8 * k, x2 = l.xs[b - l.startIdx] + 8 * k;
       const top = (under ? l.underlineTop - 8 * k : l.highlightTop) - 6 * k, bottom = (under ? l.underlineTop + l.underlineHeight + 8 * k : l.highlightBottom) + 6 * k;
       ctx.save();
+      ctx.globalAlpha = 1; // also on a dimmed line
       [["#000000", 10], ["#ffffff", 5]].forEach(([c, lw]) => { ctx.strokeStyle = c; ctx.lineWidth = Math.max(2, lw * k); ctx.strokeRect(x1, top, x2 - x1, bottom - top); });
       ctx.restore();
     }));
@@ -275,8 +292,10 @@ const Stage = (() => {
   }
 
   // Draws one picture. v: { p (project), t (song time), shift, size (moved or zoomed by hand and not saved yet), page (show this
-  // slide or line whatever the time), show, selected, drag }
+  // slide or line whatever the time), show, selected (the highlight or line with a frame around it), drag }
+  //   swap: { i, sec } the change from slide or line i to the next one, to show how it moves (Motion.demo)
   //   real: with show "all", the lines still come in and dim as in the video
+  //   cuts: letters with a dotted line in front of them, see dotted
   //   demo: 0 .. 1, every highlight that far into its animation (to show a new animation right after it was chosen)
   //   show "video": as in the video   "all": every highlight, whatever its time   "ghost": as in the video, the others faint
   // Returns the pieces that were drawn, so taps can be matched to words: [{ rows, z, x, y }], on the canvas at row * z + x|y.
@@ -289,9 +308,9 @@ const Stage = (() => {
     Back.draw(ctx, w, h, s.bg, p.id, v.t);
     const spots = [];
     if (p.lyrics.trim()) {
-      const L = layout(ctx, w, h, p), sel = v.selected && p.highlights.find((m) => m.id === v.selected);
-      const marks = p.highlights.map((m) => Object.assign({ h: m }, v.demo != null ? { u: animOf(m, s) === "none" ? (v.demo > 0.15 ? 1 : 0) : Anims.ease(s.animEase, v.demo), a: 1 } : v.show === "all" ? THERE : shown(m, s, v.t)));
-      const moves = s.wordFx === "none" ? null : v.demo != null ? demoMoves(p, v.demo) : v.show === "all" ? null : jumping(p, v.t);
+      const L = layout(ctx, w, h, p), sel = v.selected || null, free = p.allStart || (v.show !== "ghost" && still(p));
+      const marks = p.highlights.map((m) => Object.assign({ h: m }, v.demo != null ? { u: animOf(m, s) === "none" ? (v.demo > 0.15 ? 1 : 0) : Anims.ease(s.animEase, v.demo), a: 1 } : v.show === "all" || free ? THERE : shown(m, s, v.t)));
+      const moves = s.wordFx === "none" ? null : v.demo != null ? demoMoves(p, v.demo) : v.show === "all" || free ? null : jumping(p, v.t);
       const piece = (rows, z, x, y, a) => {
         ctx.setTransform(z, 0, 0, z, x, y);
         ctx.globalAlpha = a;
@@ -312,6 +331,7 @@ const Stage = (() => {
         if (v.drag) v.drag.ranges.forEach(([b, e]) => mark(ctx, rows, b, e, v.drag.color, v.drag.type, s.hlStyle, 1, "none", o));
         ctx.globalAlpha = a;
         letters(ctx, rows, s, L, v.drag ? marks.concat(v.drag.ranges.map(([b, e]) => ({ h: { startIdx: b, endIdx: e, color: v.drag.color, type: v.drag.type }, u: 1, a: 1 }))) : marks, moves, o);
+        if (v.cuts) dotted(ctx, rows, v.cuts);
         if (sel) outline(ctx, rows, sel, L.k / z);
         if (a > 0.3) spots.push({ rows, z, x, y });
       };
@@ -321,7 +341,7 @@ const Stage = (() => {
         const oy = (h / 2) * (1 - z) + y * z, near = L.rows.filter((l) => l.mid * z + oy > -L.lh * z * 2 && l.mid * z + oy < h + L.lh * z * 2);
         piece(near, z, L.anchor * (1 - z), z === 1 ? Math.round(oy) : oy, 1);
       } else {
-        Motion.pose(plan, v.t, s, L, { page: v.page, whole: v.show === "all" && !v.real }).forEach((G) => G.items.forEach((it) => {
+        ((v.swap && Motion.demo(plan, v.swap.i, v.swap.sec, s, L)) || Motion.pose(plan, v.t, s, L, { page: v.page, whole: v.show === "all" && !v.real })).forEach((G) => G.items.forEach((it) => {
           const y = h / 2 + G.y + (it.dy - G.mid) * G.k;
           if (it.line.bottom * G.k + y < 0 || it.line.top * G.k + y > h) return;
           piece(it.line.rows, G.k, L.anchor * (1 - G.k) + G.x + it.dx * G.k, G.k === 1 && it.dy === 0 && !G.y ? Math.round(y) : y, it.a);
@@ -336,28 +356,32 @@ const Stage = (() => {
 
   // ---- what is under a finger (x, y in canvas pixels) ----
   const inside = (o, x, y) => [(x - o.x) / o.z, (y - o.y) / o.z];
-  function wordAt(spots, x, y, fs) {
-    let best = null, far = Infinity;
+  // The word a finger means.
+  //   reach: how far below a word still counts, in canvas pixels
+  //   drag: always the word above the finger, never the one it is on. The lines can be close together, and then a finger that goes
+  //   along below a word is on the next line already. For a tap it is the word itself, or the one above when it is between two lines.
+  function wordAt(spots, x, y, fs, reach, drag) {
+    let best = null, least = Infinity;
     spots.forEach((o) => {
       const [a, b] = inside(o, x, y);
       o.rows.forEach((l) => {
-        if (b < l.highlightTop - fs * 0.2 || b > l.highlightBottom + fs * 0.2) return;
+        const under = b - l.highlightBottom, far = Math.max(drag ? l.height : fs, reach / o.z);
+        if (under > far || b < (drag ? l.highlightBottom - fs * 0.15 : l.highlightTop - fs * 0.2)) return;
+        const dy = Math.max(0, under);
         l.words.forEach((w) => {
-          const p = l.xs[w.startIdx - l.startIdx], q = l.xs[w.endIdx - l.startIdx];
-          if (a < p - fs * 0.25 || a > q + fs * 0.25) return;
-          const d = Math.abs(a - (p + q) / 2);
-          if (d < far) { far = d; best = { spot: o, line: l, word: w }; }
+          const dx = Math.max(0, l.xs[w.startIdx - l.startIdx] - a, a - l.xs[w.endIdx - l.startIdx]), d = dy * 1000 + dx;
+          if (dx <= fs * 0.25 && d < least) { least = d; best = { spot: o, line: l, word: w }; }
         });
       });
     });
     return best;
   }
-  // nearest letter edge inside one word
+  // the letter of that word above the finger. Next to the word it is the first or the last one
   function letterAt(hit, x) {
     const a = inside(hit.spot, x, 0)[0], l = hit.line;
-    let best = hit.word.startIdx, far = Infinity;
-    for (let i = hit.word.startIdx; i <= hit.word.endIdx; i++) { const d = Math.abs(a - l.xs[i - l.startIdx]); if (d < far) { far = d; best = i; } }
-    return best;
+    let i = hit.word.startIdx;
+    while (i < hit.word.endIdx - 1 && a >= l.xs[i + 1 - l.startIdx]) i++;
+    return i;
   }
   function marksAt(spots, marks, x, y, fs) {
     return marks.filter((m) => spots.some((o) => {
@@ -372,5 +396,5 @@ const Stage = (() => {
     }));
   }
 
-  return { NEAR, dims, sizes, draw, layout, measure, viewAt, yOf, placeOf, outsideShift, timed, long, wordAt, letterAt, marksAt };
+  return { NEAR, dims, sizes, draw, layout, measure, viewAt, yOf, placeOf, outsideShift, timed, still, long, wordAt, letterAt, marksAt };
 })();

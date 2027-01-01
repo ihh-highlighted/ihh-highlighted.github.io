@@ -18,7 +18,7 @@
   const fontsHere = Store.loadFonts().then(() => fontsUI(), (e) => console.warn("The own fonts could not be read:", e));
   let P = null; // the open project
   let tab = "lyrics", tool = "highlight", color = "#FF007F";
-  let sel = null; // the highlight that is open in Timing
+  let sel = null, what = null; // Timing: the highlight or line that is open, and what gets its times there ("highlights" or "lines", null: not chosen yet)
   let shift = 0, size = null; // moved and zoomed by hand, and not saved as a keyframe yet
   let page = null; // slides and lines: the one that is looked at, whatever the time
   let drag = null, spots = [], trial = null; // trial: a word that shows the color while it is being chosen
@@ -79,7 +79,7 @@
     box.innerHTML = all.map((p) => {
       const n = p.highlights.length, t = p.highlights.filter(Stage.timed).length;
       return `<article class="proj" data-id="${esc(p.id)}">
-        <div class="proj-text"><h3>${esc(p.title)}</h3><p><span>${p.format === "tall" ? "9:16" : "16:9"}</span><span>${n ? t + " of " + n + " timed" : "No highlights yet"}</span><span>${ago(p.updatedAt)}</span></p></div>
+        <div class="proj-text"><h3>${esc(p.title)}</h3><p><span>${p.format === "tall" ? "9:16" : "16:9"}</span><span>${!n ? "No highlights yet" : Stage.still(p) ? n + (n === 1 ? " highlight" : " highlights") : t + " of " + n + " timed"}</span><span>${ago(p.updatedAt)}</span></p></div>
         <div class="proj-act"><button type="button" class="btn main" data-open>Open</button><button type="button" class="btn icon" data-more aria-label="More for ${esc(p.title)}">${ICON.more}</button></div>
       </article>`;
     }).join("");
@@ -129,6 +129,7 @@
     const p = Store.create(o.title, o.format);
     if (p) openProject(p); else toast("The storage of this browser is full. Delete an old project first.");
   });
+  $("tutorial").addEventListener("click", () => Tutorial.open());
   $("open-file").addEventListener("click", () => $("file-in").click());
   $("file-in").addEventListener("change", async () => {
     const f = $("file-in").files[0];
@@ -148,7 +149,8 @@
 
   // ================= opening and closing a project =================
   function openProject(p) {
-    P = p; undo = []; redo = []; kfUndo = []; kfRedo = []; before = []; sel = aim = null; lastAt = -1; moved = hold = null; stylesBefore = []; drag = null; dirty = false;
+    tappedAt = null; fixing = false;
+    P = p; undo = []; redo = []; kfUndo = []; kfRedo = []; before = []; sel = aim = what = null; lastAt = -1; moved = hold = null; asItems = itemsOf = null; stylesBefore = []; drag = null; dirty = false;
     loose();
     $("title").value = p.title;
     lyrics.value = p.lyrics;
@@ -172,6 +174,7 @@
     Player.unload();
     setTab("lyrics");
     try { history.pushState({ ed: 1 }, ""); } catch (e) { /* the back key then leaves the app */ }
+    if (!kept("ihh_howto")) { keep("ihh_howto", "1"); Tutorial.first("highlight"); } // once. The ? in Highlight shows it again
     $("nosong").textContent = "Opening the project";
     Store.song(p.id).catch((e) => console.warn("The song could not be read:", e)).then((f) => { if (P === p && !Player.ready) return f ? loadSong(f, false) : goSilent(); });
     if (p.settings.bg.type === "photo") Store.photo(p.id).then((f) => f && showPhoto(p, f)).catch((e) => console.warn("The photo could not be read:", e));
@@ -197,6 +200,15 @@
   });
   $("title").addEventListener("input", () => { P.title = $("title").value.trim() || "Untitled"; save(); });
   $("title").addEventListener("keydown", (e) => { if (e.key === "Enter") $("title").blur(); });
+  // every tab has a ? with the lessons about it
+  qa("[data-help]").forEach((b) => b.addEventListener("click", () => {
+    Player.pause();
+    const moving = $("editor").querySelector('[data-acc="motion"] .acc-head').getAttribute("aria-expanded") === "true";
+    Tutorial.open(...{
+      lyrics: [["start", "copy"]], highlight: [["highlight", "syllables", "copy"], bySyl() ? "syllables" : null], timing: [["timing"], null, ofLines() ? 5 : 0],
+      trim: [["trim"], null, Player.silent ? 2 : 0], style: [["style", "slides"], moving ? "slides" : null], export: [["export"]],
+    }[tab]);
+  }));
   ["share", "share2"].forEach((id) => $(id).addEventListener("click", () => { flush(); Player.pause(); Popups.share(P); }));
 
   // ---- 16:9 or 9:16. The slides, highlights, times and keyframes belong to both; text size and side space to each one. ----
@@ -247,7 +259,7 @@
   }
   // No song: the video gets a length of its own, and everything else works as usual. A project whose song is missing here
   // (videoLen is null, but a part was chosen) keeps that part, so its times still fit.
-  const lastTime = (p) => Math.max(0, ...p.highlights.filter(Stage.timed).map((h) => h.startTime + (p.settings.wipe ? Stage.long(h) : 0)), ...p.points.map((k) => k.time), ...p.cues.map((c) => c.time));
+  const lastTime = (p) => Math.max(0, ...p.highlights.filter(Stage.timed).map((h) => h.startTime + (p.settings.wipe ? Stage.long(h) : 0)), ...p.points.map((k) => k.time), ...p.cues.map((c) => c.time + (c.len || 0)));
   function goSilent() {
     if (P.videoLen || P.trimEnd <= P.trimStart) {
       P.videoLen = P.videoLen || Math.min(3600, Math.max(30, Math.ceil(lastTime(P) - P.trimStart) + 2));
@@ -290,6 +302,7 @@
     $("add-line").hidden = !silent || tab !== "lyrics";
     $("trim-body").hidden = !on || silent;
     $("trim-silent").hidden = !silent;
+    $("trim-hint").textContent = silent ? "How long is the video?" : "Which part of the song is in the video?";
     $("change-song").setAttribute("aria-label", silent ? "Add a song" : "Change the song");
     $("play").innerHTML = Player.playing ? ICON.pause : ICON.play;
     $("play").setAttribute("aria-label", Player.playing ? "Pause" : "Play");
@@ -359,7 +372,7 @@
   const layout = () => Stage.layout(ctx, cv.width, cv.height, P);
   const plan = () => (P.settings.motion === "scroll" || !P.lyrics.trim() ? null : Motion.plan(P, layout()));
   function show() {
-    if (Player.playing || tab === "export") return "video";
+    if (Player.playing || tab === "export" || (tab === "timing" && (ofLines() || P.allStart))) return "video";
     return tab === "timing" ? "ghost" : "all";
   }
   let asked = false;
@@ -369,8 +382,8 @@
     requestAnimationFrame(() => {
       asked = false;
       if (!P) return;
-      const n = page !== null && plan() ? Math.min(page, plan().units.length - 1) : null, u = demoU();
-      spots = Stage.draw(ctx, cv.width, cv.height, { p: P, t: Player.time, shift, size, page: n, show: show(), demo: u, real: tab === "style", selected: tab === "timing" && !Player.playing ? sel : null, drag: drag || (trial && tab === "highlight" ? { ranges: [[trial.startIdx, trial.endIdx]], color, type: kind() } : null) });
+      const n = page !== null && plan() ? Math.min(page, plan().units.length - 1) : null, u = demoU(), w = swapNow();
+      spots = Stage.draw(ctx, cv.width, cv.height, { p: P, t: Player.time, shift, size, page: n, show: show(), demo: u, real: tab === "style", swap: w, selected: tab === "timing" && !Player.playing ? chosen() : null, cuts: bySyl() && !Player.playing && !isFull() ? Syllables.edges(P.lyrics) : null, drag: drag || (trial && tab === "highlight" ? { ranges: [[trial.startIdx, trial.endIdx]], color, type: kind() } : null) });
       if (!P.lyrics.trim()) {
         ctx.fillStyle = P.settings.textColor;
         ctx.textAlign = "center";
@@ -379,7 +392,7 @@
         ctx.fillText("Your lyrics show up here", cv.width / 2, cv.height / 2 + 10);
         ctx.globalAlpha = 1;
       }
-      if (u !== null) paint();
+      if (u !== null || w) paint();
     });
   }
   function redraw() { // after anything that can change the lines or the keyframes
@@ -421,7 +434,7 @@
     if (kfUndo.length > 100) kfUndo.shift();
     kfRedo = [];
   }
-  function kfChanged() { loose(); save(); if (tab === "export") exportUI(); redraw(); }
+  function kfChanged() { loose(); save(); if (tab === "export") exportUI(); if (tab === "timing") timingUI(); undoUI(); redraw(); }
   function kfStep(from, to) {
     if (!from.length) return;
     to.push(JSON.stringify([P.points, P.cues]));
@@ -431,14 +444,8 @@
   $("kf-undo").addEventListener("click", () => kfStep(kfUndo, kfRedo));
   $("kf-redo").addEventListener("click", () => kfStep(kfRedo, kfUndo));
 
-  // The slide or line the button is about: the one that is on right now, or the next one while that has no time yet.
-  function unitNow(M) {
-    if (page !== null) return Math.min(page, M.units.length - 1);
-    const t = Player.time, d = Motion.on(M, t), u = M.units[d], next = M.units[d + 1];
-    if (!u) return 0;
-    if (u.time !== null && Math.abs(u.time - t) < Stage.NEAR) return d;
-    return next && next.time === null ? d + 1 : d;
-  }
+  // the slide or line that is looked at, or else the one that is on right now
+  const unitNow = (M) => (page !== null ? Math.min(page, M.units.length - 1) : Math.max(0, Motion.on(M, Player.time)));
   const unitName = (i) => (P.settings.motion === "slides" ? "Slide " : "Line ") + (i + 1);
 
   let kfSig = "";
@@ -448,6 +455,8 @@
     let marks, here;
     $("kf-size").hidden = !scroll;
     $("kf-cue").hidden = scroll;
+    $("deck").classList.toggle("nokf", !scroll && tab === "timing"); // Timing has the same arrows
+    $("kf-undo").hidden = $("kf-redo").hidden = !scroll;
     $("kf-undo").disabled = !kfUndo.length;
     $("kf-redo").disabled = !kfRedo.length;
     if (scroll) {
@@ -465,12 +474,11 @@
       here = i;
     } else {
       const n = M ? unitNow(M) : -1, u = M && M.units[n];
-      add.textContent = u ? unitName(n) + " starts here" : "No lyrics yet";
+      add.textContent = P.settings.motion === "slides" ? "Set the slide times" : "Set the line times";
       add.disabled = !u;
       add.classList.remove("main");
-      del.textContent = "Clear time";
-      del.hidden = !u || u.time === null;
-      $("cue-text").textContent = u ? unitName(n) + ": " + u.text : "";
+      del.hidden = true;
+      $("cue-text").textContent = u ? unitName(n) + " of " + M.units.length + ": " + u.text : "";
       $("cue-prev").disabled = !u || n < 1;
       $("cue-next").disabled = !u || n >= M.units.length - 1;
       $("kf-stat").textContent = !u ? "" : u.time !== null ? "Starts " + fmt(u.time) : n ? "No time yet" : "From the start";
@@ -486,15 +494,8 @@
   }
   $("kfbar").addEventListener("click", (e) => { const b = e.target.closest("[data-t]"); if (b) { Player.pause(); loose(); Player.seek(+b.dataset.t); } });
   $("kf-add").addEventListener("click", () => {
-    const t = Player.time, M = plan();
-    if (P.settings.motion !== "scroll") {
-      if (!M) return;
-      const n = unitNow(M), u = M.units[n], same = M.units.find((x) => x !== u && x.time !== null && Math.abs(x.time - t) < 0.05);
-      if (same) { toast(unitName(same.i) + " already starts here. Move the song on a little first."); return; }
-      kfRemember();
-      P.cues = P.cues.filter((c) => c.at !== u.at).concat({ at: u.at, time: round(t) }).sort((a, b) => a.time - b.time);
-      return kfChanged();
-    }
+    const t = Player.time;
+    if (P.settings.motion !== "scroll") return timeLines();
     const L = layout(), v = Stage.viewAt(P, L, t), k = Object.assign({ time: round(t), size: Math.round((size || v.size) * 1000) / 1000 }, Stage.placeOf(v.y + shift * L.k, L)), i = kfAt(t);
     kfRemember();
     if (i >= 0) { k.time = P.points[i].time; P.points[i] = k; } else P.points.push(k);
@@ -502,22 +503,17 @@
     kfChanged();
   });
   $("kf-del").addEventListener("click", () => {
-    const M = plan();
-    if (P.settings.motion !== "scroll") {
-      if (!M) return;
-      const n = unitNow(M), u = M.units[n];
-      kfRemember();
-      P.cues = P.cues.filter((c) => c.at !== u.at);
-      kfChanged();
-      page = n;
-      return redraw();
-    }
     const i = kfAt(Player.time);
     if (i < 0) return;
     kfRemember();
     P.points.splice(i, 1);
     kfChanged();
   });
+  function timeLines(first) { // goes to Timing, to the times of the slides or lines. first: the one to begin with
+    what = "lines";
+    setTab("timing");
+    if (first) { aim = "u" + first.at; timingUI(); page = first.i; redraw(); }
+  }
   $("zoom").addEventListener("input", () => { Player.pause(); size = +$("zoom").value / 100; deckUI(); paint(); });
   function goUnit(d) {
     const M = plan();
@@ -541,7 +537,8 @@
   function changed() { // after any change of the highlights
     trial = null;
     usedUI();
-    if (sel && !P.highlights.some((h) => h.id === sel)) sel = null;
+    sylUI();
+    if (sel && !items().some((h) => h.id === sel)) sel = null;
     save();
     if (tab === "timing") timingUI();
     if (tab === "highlight") copyUI();
@@ -554,8 +551,9 @@
     P.highlights = JSON.parse(from.pop());
     changed();
   }
-  qa("[data-do]").forEach((b) => b.addEventListener("click", () => (b.dataset.do === "undo" ? step(undo, redo) : step(redo, undo))));
-  function undoUI() { qa("[data-do]").forEach((b) => (b.disabled = !(b.dataset.do === "undo" ? undo : redo).length)); $("clear-all").disabled = !P.highlights.length; }
+  const steps = () => (ofLines() ? [kfUndo, kfRedo, kfStep] : [undo, redo, step]); // the times of lines go back together with the keyframes
+  qa("[data-do]").forEach((b) => b.addEventListener("click", () => { const [u, r, go] = steps(); if (b.dataset.do === "undo") go(u, r); else go(r, u); }));
+  function undoUI() { const [u, r] = steps(); qa("[data-do]").forEach((b) => (b.disabled = !(b.dataset.do === "undo" ? u : r).length)); $("clear-all").disabled = !P.highlights.length; }
   $("clear-all").addEventListener("click", async () => {
     if (!(await Popups.ask("Clear all highlights?", "All highlights and their times are removed. Undo brings them back.", "Clear all", true)) || !P) return;
     remember();
@@ -576,19 +574,21 @@
     if (at < w.endIdx) out.push([at, w.endIdx]);
     return out;
   }
+  // the marks without what they have between a and b. Only a comma or a quote that is left over is no mark
+  function without(a, b, type) {
+    const out = [], real = (from, to) => /[\p{L}\p{N}]/u.test(P.lyrics.slice(from, to));
+    P.highlights.forEach((h) => {
+      if (!hits(h, a, b, type)) return out.push(h);
+      const left = h.startIdx < a && real(h.startIdx, a);
+      if (left) out.push(Object.assign({}, h, { endIdx: a }));
+      if (h.endIdx > b && real(b, h.endIdx)) out.push(Object.assign({}, h, { id: left ? Store.uid() : h.id, startIdx: b }));
+    });
+    return out;
+  }
   // New marks. What was there under them makes room, so two marks of a kind never lie on top of each other.
   function add(ranges, type) {
     remember();
-    ranges.forEach(([a, b]) => {
-      const out = [];
-      P.highlights.forEach((h) => {
-        if (!hits(h, a, b, type)) return out.push(h);
-        if (h.startIdx < a) out.push(Object.assign({}, h, { endIdx: a }));
-        if (h.endIdx > b) out.push(Object.assign({}, h, { id: h.startIdx < a ? Store.uid() : h.id, startIdx: b }));
-      });
-      out.push({ id: Store.uid(), type, startIdx: a, endIdx: b, color });
-      P.highlights = out;
-    });
+    ranges.forEach(([a, b]) => { P.highlights = without(a, b, type).concat({ id: Store.uid(), type, startIdx: a, endIdx: b, color }); });
     changed();
   }
 
@@ -597,10 +597,12 @@
     qa("#tools [data-v]").forEach((b) => b.classList.toggle("on", b.dataset.v === t));
     $("colors").classList.toggle("off", t === "clear");
     toolHint();
+    if (P) { sylUI(); paint(); }
   }
   function toolHint() {
-    const verb = { highlight: "<b>Tap a word</b> to highlight it, or <b>drag over a part of it</b>.", underline: "<b>Tap a word</b> to underline it, or <b>drag over a part of it</b>.", clear: "<b>Tap a highlight</b> to remove it, or wipe over several." }[tool];
-    $("tool-hint").innerHTML = verb + (P && P.settings.motion !== "scroll" ? " Swipe next to the words for the next " + (P.settings.motion === "slides" ? "slide." : "line.") : " Drag next to the words to scroll, pinch to zoom.");
+    const part = " For a part of it, <b>drag below the word</b>.", way = tool === "clear" ? "next to the words" : "up or down";
+    const verb = bySyl() ? "<b>Tap a syllable</b> to " + (tool === "underline" ? "underline" : "highlight") + " it. The dotted lines show where they meet." : { highlight: "<b>Tap a word</b> to highlight it." + part, underline: "<b>Tap a word</b> to underline it." + part, clear: "<b>Tap a highlight</b> to remove it, or wipe over several." }[tool];
+    $("tool-hint").innerHTML = verb + (P && P.settings.motion !== "scroll" ? " Swipe " + way + " for the next " + (P.settings.motion === "slides" ? "slide." : "line.") : " Drag " + way + " to scroll, pinch to zoom.");
   }
   qa("#tools [data-v]").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.v)));
   $("colors").innerHTML = swatches(COLORS, "own");
@@ -623,7 +625,7 @@
   $("own").addEventListener("input", (e) => { setColor(e.target.value); tryOn(); });
 
   // ---- colors that are in the video already ----
-  const marked = () => [...new Set(order().map((h) => h.color.toLowerCase()))];
+  const marked = () => [...new Set(sorted(P.highlights).map((h) => h.color.toLowerCase()))];
   function usedUI() {
     const l = marked();
     $("used").innerHTML = l.map((c) => `<button type="button" data-c="${c}" style="--c:${c}" class="${c === color.toLowerCase() ? "on" : ""}" aria-label="Used in this video: ${c}"></button>`).join("");
@@ -659,7 +661,7 @@
   });
 
   // ---- fingers on the preview: one finger marks or scrolls, two fingers zoom ----
-  const at = (e) => { const r = cv.getBoundingClientRect(); return { x: ((e.clientX - r.left) * cv.width) / r.width, y: ((e.clientY - r.top) * cv.height) / r.height, k: Stage.dims(P)[0] / r.width }; };
+  const at = (e) => { const r = cv.getBoundingClientRect(); return { x: ((e.clientX - r.left) * cv.width) / r.width, y: ((e.clientY - r.top) * cv.height) / r.height, k: Stage.dims(P)[0] / r.width, px: cv.width / r.width }; };
   const fs = () => (Stage.sizes(P).size * cv.width) / Stage.dims(P)[0];
   const zoomNow = () => size || Stage.viewAt(P, layout(), Player.time).size;
   const fingers = new Map();
@@ -687,17 +689,29 @@
       if (Stage.marksAt(spots, P.highlights, p.x, p.y, fs()).length) { g.mode = "clear"; erase(p); }
       return;
     }
-    const hit = Stage.wordAt(spots, p.x, p.y, fs());
-    if (!hit) return;
-    Object.assign(g, { mode: "mark", hit, word: hit.word, a: Stage.letterAt(hit, p.x) });
-    g.b = g.a;
-    showDrag();
+    // A tap or a drag? That is not known yet, so nothing is shown until the finger moves or is lifted.
+    const tap = Stage.wordAt(spots, p.x, p.y, fs(), 20 * p.px, false), hit = bySyl() ? null : Stage.wordAt(spots, p.x, p.y, fs(), 26 * p.px, true);
+    if (!tap && !hit) return;
+    Object.assign(g, { mode: "mark", hit });
+    if (tap) Object.assign(g, { word: tap.word, letter: Stage.letterAt(tap, p.x) });
+    if (hit) g.a = g.b = Stage.letterAt(hit, p.x);
   });
+  const dragged = (q) => [Math.min(q.a, q.b), Math.max(q.a, q.b) + 1]; // from the letter that was touched first to the one the finger is at, both included
   function showDrag() {
-    const type = kind(), gaps = free(g.word, type);
-    const ranges = g.a !== g.b ? [[Math.min(g.a, g.b), Math.max(g.a, g.b)]] : gaps.length ? gaps : [[g.word.startIdx, g.word.endIdx]];
-    drag = { ranges, color, type };
+    drag = { ranges: [dragged(g)], color, type: kind() };
     paint();
+  }
+  // a tap on a letter: the part of the word it is in gets the color, up to the marks next to it
+  function tapped(w, i) {
+    const type = kind(), old = P.highlights.filter((h) => hits(h, i, i + 1, type));
+    if (old.length) recolor(old); else add(free(w, type).filter(([a, b]) => a <= i && i < b), type);
+  }
+  const ofColor = (h) => h.color.toLowerCase() === color.toLowerCase();
+  function recolor(old) { // marked already: a new color, the times stay
+    if (old.every(ofColor)) return;
+    remember();
+    P.highlights = P.highlights.map((h) => (old.includes(h) ? Object.assign({}, h, { color }) : h));
+    changed();
   }
   function erase(p) {
     const gone = Stage.marksAt(spots, P.highlights, p.x, p.y, fs());
@@ -719,11 +733,20 @@
     if (e.pointerId !== g.id) return;
     if (!g.moved && Math.hypot(e.clientX - g.x, e.clientY - g.y) < 8) return;
     const p = at(e);
+    if (g.mode === "mark" && !g.moved) {
+      const dx = Math.abs(e.clientX - g.x), dy = Math.abs(e.clientY - g.y);
+      if (dy > 16 && dy > dx * 2) g.mode = "scroll"; // straight up or down is never a part of a word
+      else if (dx < 8) return;
+      else if (!g.hit) { // sideways, but there is nothing to drag
+        g.mode = bySyl() ? "scroll" : "none";
+        if (!bySyl()) toast("Drag below the word, not on it");
+        else if (P.settings.motion === "scroll") toast("No need to drag. Just tap a syllable.");
+      }
+    }
     if (g.mode === "mark") {
       // a drag stays inside the word it began on; only the sideways position counts
       const b = Stage.letterAt(g.hit, p.x);
-      g.moved = true;
-      if (b !== g.b) { g.b = b; showDrag(); }
+      if (!g.moved || b !== g.b) { g.moved = true; g.b = b; showDrag(); }
     } else if (g.mode === "clear") { g.moved = true; erase(p); }
     else if (g.mode === "scroll") {
       if (!g.moved) { g.moved = true; g.y = e.clientY; }
@@ -745,19 +768,12 @@
     if (off && q.mode === "mark") { paint(); return; } // the browser took the finger away
     if (q.mode === "clear") { if (q.before) changed(); }
     else if (q.mode === "mark") {
-      const type = kind();
-      if (q.a !== q.b) add([[Math.min(q.a, q.b), Math.max(q.a, q.b)]], type);
-      else {
-        const gaps = free(q.word, type);
-        if (gaps.length) add(gaps, type);
-        else { // all of it is marked already: a new color, the times stay
-          remember();
-          P.highlights = P.highlights.map((h) => (hits(h, q.word.startIdx, q.word.endIdx, type) ? Object.assign({}, h, { color }) : h));
-          changed();
-        }
-      }
+      if (q.moved) add([dragged(q)], kind());
+      else if (!q.word) { /* below a word, and not moved */ }
+      else if (bySyl()) tapSyllable(q.word, q.letter); else tapped(q.word, q.letter);
     } else if (q.mode === "scroll" && !q.moved && tab === "timing") {
-      const p = at(e), m = Stage.marksAt(spots, P.highlights, p.x, p.y, fs());
+      const p = at(e), m = ofLines() ? [] : Stage.marksAt(spots, P.highlights, p.x, p.y, fs()), on = ofLines() && Stage.wordAt(spots, p.x, p.y, fs(), 20 * p.px, false);
+      if (on) { const M = plan(), u = M && M.units.find((x) => (M.mode === "slides" ? x.slide.lines : [x.line]).some((l) => l.rows.includes(on.line))); Player.pause(); if (u) select("u" + u.at, true); }
       if (m.length) { const h = m[m.length - 1]; Player.pause(); if (mode === "advanced" && !Stage.timed(h)) { aim = h.id; sel = null; timingUI(); } else select(h.id, true); }
     } else if (q.mode === "scroll" && q.moved && P.settings.motion !== "scroll" && !off) {
       const dx = e.clientX - q.x0, dy = e.clientY - q.y0;
@@ -767,15 +783,153 @@
   }
   cv.addEventListener("pointerup", (e) => up(e, false));
   cv.addEventListener("pointercancel", (e) => up(e, true));
+  // when a tap opened a pop-up, the click that follows it must not land in there and close it again
+  cv.addEventListener("touchend", (e) => { if (e.cancelable && document.querySelector("dialog[open]")) e.preventDefault(); });
+
+  // ================= syllables =================
+  // syllables.js splits the words. While that is on, a tap takes one syllable and nothing is dragged.
+  let split = false, tappedAt = null, fixing = false; // tappedAt: the letter that was tapped last, fixing: the next tap chooses the word to fix
+  const bySyl = () => split && Syllables.ready && tab === "highlight" && tool !== "clear";
+  async function setSplit(on, byHand) {
+    $("syl-on").checked = on;
+    if (on && !Syllables.ready) {
+      $("syl-note").textContent = "Loading the word list";
+      try { await Syllables.load(); } catch (e) { console.warn(e); toast("The word list did not load. Check your internet and try again."); $("syl-on").checked = false; }
+      $("syl-note").textContent = $("syl-note").dataset.text;
+    }
+    split = $("syl-on").checked;
+    fixing = false;
+    if (byHand) keep("ihh_syllables", split ? "1" : "0");
+    if (!P) return;
+    if (split && byHand && tool === "clear") setTool("highlight");
+    toolHint(); sylUI(); paint();
+    if (split && byHand && !kept("ihh_howsyl")) { keep("ihh_howsyl", "1"); Tutorial.first("syllables"); } // once, like the first lesson
+  }
+  $("syl-note").dataset.text = $("syl-note").textContent;
+  $("syl-on").addEventListener("change", () => setSplit($("syl-on").checked, true));
+
+  const around = (i) => { let a = i, b = i; while (a > 0 && !/\s/.test(P.lyrics[a - 1])) a--; while (b < P.lyrics.length && !/\s/.test(P.lyrics[b])) b++; return [a, b]; };
+  function tapSyllable(w, i) {
+    tappedAt = i;
+    if (fixing) { fixing = false; sylUI(); return fixWord(i); }
+    take(Syllables.at(P.lyrics, w.startIdx, w.endIdx, i));
+    sylUI();
+  }
+  function take([a, b]) { // one syllable gets the color
+    const type = kind(), l = P.highlights.filter((h) => hits(h, a, b, type)), same = l.filter((h) => h.startIdx === a && h.endIdx === b);
+    if (same.length) recolor(same);
+    else if (!l.some((h) => h.startIdx <= a && h.endIdx >= b && ofColor(h))) add([[a, b]], type);
+  }
+  // Under the switch: the word that was tapped last, in pieces that can be tapped too (they are bigger than in the video), and Fix.
+  function sylUI() {
+    $("syl-row").hidden = !split || tool === "clear";
+    $("syl-note").hidden = split; // on a phone the colors need the room
+    $("color-lab").hidden = !$("syl-row").hidden;
+    if ($("syl-row").hidden) return;
+    const w = !fixing && tappedAt !== null && /\S/.test(P.lyrics[tappedAt] || "") ? around(tappedAt) : null, type = kind();
+    $("syl-word").innerHTML = !w ? '<span class="hint">' + (fixing ? "Now tap the word that is split wrong." : "Tap a syllable in the video.") + "</span>"
+      : Syllables.inWord(P.lyrics, w[0], w[1]).map(([a, b]) => {
+        const h = P.highlights.find((x) => x.type === type && x.startIdx <= a && x.endIdx >= b);
+        return `<button type="button" data-a="${a}" data-b="${b}" aria-pressed="${!!h}"${h ? ` style="background:${h.color};color:${StyleKit.textOn(h.color)}"` : ""}>${esc(P.lyrics.slice(a, b))}</button>`;
+      }).join("");
+    $("syl-fix").classList.toggle("main", fixing);
+  }
+  $("syl-word").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-a]");
+    if (!b) return;
+    const r = [+b.dataset.a, +b.dataset.b], type = kind();
+    Player.pause();
+    if (!P.highlights.some((h) => h.type === type && h.startIdx <= r[0] && h.endIdx >= r[1] && ofColor(h))) return take(r);
+    remember(); // it has this color already: off again
+    P.highlights = without(r[0], r[1], type);
+    changed();
+  });
+  $("syl-fix").addEventListener("click", () => {
+    Player.pause();
+    if (!fixing && tappedAt !== null && /\S/.test(P.lyrics[tappedAt] || "")) return fixWord(tappedAt);
+    fixing = !fixing;
+    sylUI();
+  });
+
+  // A word that is split wrong: a tap between two letters splits there, a tap on a gap joins the two sides. It is kept for all projects.
+  function fixWord(i) {
+    const text = P.lyrics, [from, to] = around(i), here = Syllables.read(text).filter((t) => t.start >= from && t.start < to), t = here.find((x) => i >= x.start && i < x.start + x.raw.length) || here[0];
+    if (!t) { toast("Only words in English letters are split."); return; }
+    const w = t.w, now = Syllables.cutsOf(w, t.lang), auto = Syllables.auto(w, t.lang), a = text.lastIndexOf("\n", t.start - 1) + 1, line = text.slice(a).split("\n")[0];
+    let cuts = now.slice();
+    const d = Popups.open(`<h2>Fix the syllables</h2><p class="fix-line">${esc(line.slice(0, t.start - a))}<b>${esc(t.raw)}</b>${esc(line.slice(t.start - a + t.raw.length))}</p>
+      <div class="fix-word" id="fix-word"></div><p class="hint" id="fix-hint" role="status"></p>
+      <div class="acts"><button type="button" class="btn" id="fix-auto">Automatic</button><button type="button" class="btn main" id="fix-save">Save</button></div>
+      <button type="button" class="link center" data-close>Cancel</button>`);
+    const box = d.querySelector("#fix-word"), hint = (m) => (d.querySelector("#fix-hint").textContent = m || "Tap between two letters to split there. Tap a gap to join the two sides.");
+    const draw = () => {
+      const e = [0, ...cuts, w.length];
+      box.innerHTML = e.slice(1).map((b, n) => "<span>" + Array.from({ length: b - e[n] }, (_, k) => `<i data-i="${e[n] + k}">${esc(t.raw.slice(Syllables.place(t, e[n] + k), Syllables.place(t, e[n] + k + 1)))}</i>`).join("") + "</span>").join("");
+      box.style.fontSize = Math.max(20, Math.min(54, (box.clientWidth - 24 - cuts.length * 14) / (Math.max(3, t.raw.length) * 0.66))) + "px";
+      d.querySelector("#fix-auto").disabled = String(cuts) === String(auto);
+      d.querySelector("#fix-save").disabled = String(cuts) === String(now);
+    };
+    box.addEventListener("click", (e) => { // the gap that is nearest to the finger
+      let c = 0, far = Infinity;
+      const l = [...box.querySelectorAll("i")];
+      l.forEach((el, k) => { const x = k && Math.abs(e.clientX - (el.getBoundingClientRect().left + l[k - 1].getBoundingClientRect().right) / 2); if (k && x < far) { far = x; c = k; } });
+      if (!c) return;
+      hint();
+      if (cuts.includes(c)) cuts = cuts.filter((x) => x !== c);
+      else {
+        const next = cuts.concat(c).sort((x, y) => x - y), n = next.indexOf(c), says = (x, y) => Syllables.says(w.slice(x, y));
+        // every piece needs a vowel. Without one, the gap next to it moves here instead: kah|aani -> ka|haani
+        if (!says(next[n - 1] || 0, c)) { if (!n) return hint("Every syllable needs a vowel."); next.splice(n - 1, 1); }
+        else if (!says(c, next[n + 1] || w.length)) { if (n === next.length - 1) return hint("Every syllable needs a vowel."); next.splice(n + 1, 1); }
+        cuts = next;
+      }
+      draw();
+    });
+    d.querySelector("#fix-auto").addEventListener("click", () => { cuts = auto.slice(); hint(); draw(); });
+    d.querySelector("#fix-save").addEventListener("click", () => {
+      const was = Syllables.read(text), ok = Syllables.fix(w, t.lang, cuts), moved = refit(was, t, i);
+      Popups.close();
+      if (moved) changed(); else { sylUI(); paint(); }
+      toast(ok ? "“" + t.raw + "” is split this way in all your projects now" : "The storage of this browser is full, so this is not kept for next time.");
+    });
+    hint();
+    draw();
+  }
+  // Highlights that were exactly one old syllable of this word get the new ones. The one that was tapped gets only the syllable under the finger.
+  function refit(was, t, i) {
+    const now = Syllables.read(P.lyrics), out = [], seen = new Set();
+    let n = 0;
+    const said = (y) => y[0] + Math.max(0, P.lyrics.slice(y[0], y[1]).toLowerCase().search(/[aeiou]|y(?![aeiou])/)); // the vowel of a syllable
+    P.highlights.forEach((h) => {
+      const k = was.findIndex((x) => x.w === t.w && x.lang === t.lang && x.syls.some((y) => y[0] === h.startIdx && y[1] === h.endIdx)), l = k < 0 ? [] : now[k].syls;
+      let to = [[h.startIdx, h.endIdx]];
+      if (k >= 0 && !l.some((y) => y[0] === h.startIdx && y[1] === h.endIdx)) {
+        const tap = was[k].start === t.start && i >= h.startIdx && i < h.endIdx && l.find((y) => i >= y[0] && i < y[1]), both = (y) => Math.min(y[1], h.endIdx) - Math.max(y[0], h.startIdx);
+        to = tap ? [tap] : l.filter((y) => said(y) >= h.startIdx && said(y) < h.endIdx);
+        if (!to.length) to = [l.slice().sort((x, y) => both(y) - both(x))[0]];
+        n++;
+      }
+      to.forEach(([a, b], m) => {
+        const key = [h.type, a, b].join();
+        if (seen.has(key)) return;
+        seen.add(key);
+        const c = Object.assign({}, h, { startIdx: a, endIdx: b });
+        out.push(m ? Object.assign(noTime(c), { id: Store.uid() }) : c);
+      });
+    });
+    if (n) { remember(); P.highlights = out; }
+    return n;
+  }
 
   // ================= lyrics =================
   function newText(to, cursor) { // -> what changed
+    tappedAt = null;
     const from = P.lyrics, e = TextMap.diff(from, to, cursor), move = (l) => TextMap.move(l, e, to);
     P.highlights = move(P.highlights);
     [undo, redo].forEach((st) => st.forEach((s, i) => (st[i] = JSON.stringify(move(JSON.parse(s)))))); // undo must not bring back old places
     // slide times, slide starts and keyframes stay with their lines
     const seen = new Set(), starts = [0];
-    P.cues = P.cues.map((c) => ({ at: TextMap.line(c.at, e, to), time: c.time })).filter((c) => c.at >= 0 && !seen.has(c.at) && seen.add(c.at));
+    P.cues = P.cues.map((c) => Object.assign({}, c, { at: TextMap.line(c.at, e, to) })).filter((c) => c.at >= 0 && !seen.has(c.at) && seen.add(c.at));
     if (P.cuts) { P.cuts = [...new Set(P.cuts.map((c) => TextMap.line(c, e, to)).filter((c) => c >= 0))]; if (!P.cuts.length) P.cuts = null; }
     for (let i = from.indexOf("\n"); i >= 0; i = from.indexOf("\n", i + 1)) starts.push(i + 1);
     P.points.forEach((k) => {
@@ -874,9 +1028,33 @@
   keyboard();
 
   // ================= timing =================
-  const order = () => P.highlights.slice().sort((a, b) => a.startIdx - b.startIdx || (a.type < b.type ? -1 : 1));
+  // Two things get their times here, with the same buttons, list and timeline: the highlights, and the slides or lines of the
+  // lyrics when those do not scroll. A line is written like a highlight then, so everything below works for both (`items`).
+  const ofLines = () => tab === "timing" && what === "lines";
+  const noun = (n) => (!ofLines() ? "highlight" : P.settings.motion === "slides" ? "slide" : "line") + (n === 1 ? "" : "s");
+  let asItems = null, itemsOf = null;
+  function items() {
+    const M = ofLines() ? plan() : null;
+    if (!ofLines()) return P.highlights;
+    if (M !== itemsOf || !asItems) {
+      itemsOf = M;
+      asItems = !M ? [] : M.units.map((u) => {
+        const end = P.lyrics.indexOf("\n", u.at), h = { id: "u" + u.at, unit: u, type: "highlight", color: "#E4E4E8", startIdx: u.at, endIdx: end < 0 ? P.lyrics.length : end };
+        return u.time === null ? h : Object.assign(h, { startTime: u.time, animDuration: u.len });
+      });
+    }
+    return asItems;
+  }
+  function setItems(l) {
+    if (!ofLines()) { P.highlights = l; return; }
+    const here = new Set(l.map((x) => x.startIdx)); // the times of lines that do not count in this movement are kept
+    P.cues = P.cues.filter((c) => !here.has(c.at)).concat(l.filter(Stage.timed).map((x) => ({ at: x.startIdx, time: x.startTime, len: round(Stage.long(x)) }))).sort((a, b) => a.time - b.time);
+  }
+  const undoPoint = () => (ofLines() ? kfRemember() : remember());
+  const sorted = (l) => l.slice().sort((a, b) => a.startIdx - b.startIdx || (a.type < b.type ? -1 : 1));
+  const order = () => sorted(items());
   const word = (h) => P.lyrics.slice(h.startIdx, h.endIdx);
-  const chosen = () => P.highlights.find((h) => h.id === sel) || null;
+  const chosen = () => items().find((h) => h.id === sel) || null;
   const keep = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* not kept */ } };
   const kept = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   let auto = kept("ihh_next") === "1", mode = kept("ihh_timing") === "advanced" ? "advanced" : "simple";
@@ -894,47 +1072,67 @@
   // how long the animation takes, and in small letters when that makes it end
   const lengthRow = (h, on) => {
     const v = lengthOf(h), end = on ? h.startTime + v : 0;
-    return `<div class="grp len" data-row="length"><span class="lab">Animation length</span><div class="when">
+    return `<div class="grp len" data-row="length"><span class="lab">${h.unit ? "Takes this long to come in" : "Animation length"}</span><div class="when">
     <button type="button" class="btn" data-n="-0.1" aria-label="Shorter">−</button>
-    <input type="text" inputmode="decimal" class="tin" value="${v.toFixed(2)} s" aria-label="Animation length in seconds" autocomplete="off">
+    <input type="text" inputmode="decimal" class="tin" value="${v.toFixed(2)} s" aria-label="Length in seconds" autocomplete="off">
     <button type="button" class="btn" data-n="0.1" aria-label="Longer">+</button>
     <small>${on ? "Ends at " + fmt(end) + (end > Player.to + 0.005 ? ", after the video" : "") : "Set the start to see when it ends"}</small></div>
-    ${P.highlights.some((x) => lengthOf(x) !== v) ? '<button type="button" class="link start" data-a="all">Use this length for all highlights</button>' : ""}</div>`;
+    ${items().some((x) => lengthOf(x) !== v) ? '<button type="button" class="link start" data-a="all">Use this length for all ${noun()}</button>' : ""}</div>`;
   };
   const fxOptions = (h) => `<option value="">Same as all: ${Anims.nameOf(P.settings.anim)}</option>` + Anims.LIST.map(([v, n]) => `<option value="${v}"${h.fx === v ? " selected" : ""}>${n}</option>`).join("");
-  const usesLength = (h) => (h.fx || P.settings.anim) !== "none" || P.settings.after !== "stay";
+  const usesLength = (h) => h.unit ? Stage.timed(h) : (h.fx || P.settings.anim) !== "none" || P.settings.after !== "stay";
 
+  const noTimes = () => P.highlights.length && Stage.still(P); // no highlight needs a time
   function timingUI() {
-    const l = order(), done = l.filter(Stage.timed).length, big = mode === "advanced";
-    const why = !l.length ? "Highlight some words first. Then set here when each one shows up." : !Player.ready ? "The song is being opened." : "";
+    const move = P.settings.motion, n = P.highlights.length, some = P.highlights.filter(Stage.timed).length;
+    if (move === "scroll") what = "highlights"; else if (!what) what = noTimes() || !n ? "lines" : "highlights";
+    const lines = ofLines(), l = order(), done = l.filter(Stage.timed).length, big = mode === "advanced";
+    // on top: highlights or lines, and "from the start"
+    $("t-what").hidden = move === "scroll";
+    $("t-what").lastElementChild.textContent = move === "slides" ? "Slides" : "Lines";
+    pickOn("#t-what", what);
+    $("t-zero-row").hidden = lines || !n;
+    $("t-zero-row").parentNode.classList.toggle("two", move !== "scroll");
+    $("t-zero").checked = P.allStart;
+    $("t-zero-note").textContent = move === "lines" ? "0 seconds for each, they come with their line" : "0 seconds for each, so they are always there";
+    const note = !n ? "" : lines ? (move !== "lines" ? "" : noTimes() ? "The highlights come in with their line." : some + " of " + n + (n === 1 ? " highlight has its" : " highlights have their") + ' own time. <button type="button" class="link" id="t-with">Let all come with their line</button>')
+      : P.allStart ? "Nothing to set here. Switch it off to give every highlight its own time." : move === "lines" && !some ? "Without any times, highlights come in with their line." : "";
+    $("t-note").hidden = !note;
+    $("t-note").innerHTML = note;
+    if (!lines && P.allStart && n) { $("t-empty").hidden = $("t-body").hidden = true; settle(); return; }
+    const why = !l.length ? (lines ? "Add the lyrics first. Then set here when each part comes in." : "Highlight some words first. Then set here when each one shows up.") : !Player.ready ? "The song is being opened." : "";
     $("t-empty").hidden = !why;
-    $("t-empty").innerHTML = why && `<p>${why}</p>` + (l.length ? "" : '<button type="button" class="btn main" id="t-go">Go to Highlight</button>');
+    $("t-empty").innerHTML = why && `<p>${why}</p>` + (l.length ? "" : `<button type="button" class="btn main" id="t-go">Go to ${lines ? "Lyrics" : "Highlight"}</button>`);
     $("t-body").hidden = !!why;
     settle();
-    if (why) { if (!l.length) $("t-go").addEventListener("click", () => setTab("highlight")); return; }
+    if (why) { if (!l.length) $("t-go").addEventListener("click", () => setTab(lines ? "lyrics" : "highlight")); return; }
     pickOn("#t-mode", mode);
     pickOn("#t-anims", P.settings.anim);
     $("t-speed").textContent = Player.rate + "×";
     $("t-adv").hidden = !big;
     $("t-list").hidden = $("t-auto-row").hidden = big;
     $("t-clear").hidden = !done;
-    $("t-kf-name").textContent = "Show the " + ({ scroll: "keyframes", slides: "slide times" }[P.settings.motion] || "line times") + " here too";
+    $("t-kf-row").hidden = move !== "scroll";
+    $("t-anim").hidden = lines; // that strip is about highlights
+    if (lines) $("t-strip").hidden = true; else $("t-strip").hidden = $("t-anim").getAttribute("aria-expanded") !== "true";
     nextUI();
     blockUI();
     if (big) {
-      const n = Timing.overlaps(P.highlights);
+      const n = Timing.overlaps(items());
       $("t-fix").hidden = !n;
-      $("t-fix").firstElementChild.textContent = n === 1 ? "Two highlights overlap." : "Some highlights overlap.";
+      $("t-fix").firstElementChild.textContent = (n === 1 ? "Two " : "Some ") + noun() + " overlap.";
       Timeline.draw();
       return;
     }
     const soon = nextUp();
+    let latest = -1;
     $("t-list").innerHTML = l.map((h, i) => {
-      const on = Stage.timed(h), open = h.id === sel, time = on ? fmt(h.startTime) : "Not set";
+      const on = Stage.timed(h), open = h.id === sel, time = on ? fmt(h.startTime) : lines && !i ? "From the start" : "Not set", early = lines && on && h.startTime < latest - 0.005;
+      if (on) latest = Math.max(latest, h.startTime);
       return `<div class="hl${open ? " open" : ""}${soon && soon.id === h.id ? " soon" : ""}" data-id="${h.id}">
-        <button type="button" class="hl-head" aria-expanded="${open}"><i class="${h.type}" style="--c:${h.color}"></i><b>${esc(word(h))}</b><span class="${on ? "" : "off"}">${time}</span></button>
-        ${open ? `<div class="hl-body">${startRow(h, on)}${usesLength(h) ? lengthRow(h, on) : ""}
-          <label class="pick side"><span class="lab">Animation</span><select data-fx>${fxOptions(h)}</select></label>
+        <button type="button" class="hl-head" aria-expanded="${open}">${lines ? `<em>${i + 1}</em>` : `<i class="${h.type}" style="--c:${h.color}"></i>`}<b>${esc(word(h))}</b><span class="${on ? "" : "off"}">${time}</span></button>
+        ${open ? `<div class="hl-body">${startRow(h, on)}${early ? '<small class="early">This is earlier than the one above it.</small>' : ""}${usesLength(h) ? lengthRow(h, on) : ""}
+          ${lines ? "" : `<label class="pick side"><span class="lab">Animation</span><select data-fx>${fxOptions(h)}</select></label>`}
           <div class="hl-row"><button type="button" class="btn" data-a="play"${on ? "" : " disabled"}>Play</button><button type="button" class="btn" data-a="clear"${on ? "" : " disabled"}>Clear time</button><button type="button" class="btn" data-a="next"${i < l.length - 1 ? "" : " disabled"}>Next</button></div></div>` : ""}
       </div>`;
     }).join("");
@@ -964,8 +1162,9 @@
   const goNext = () => { const l = order(), h = l[l.findIndex((x) => x.id === sel) + 1]; if (h) select(h.id); };
 
   // Its own length, or the one a highlight without a time will get.
-  const lengthOf = (h) => (Stage.timed(h) || h.animDuration ? Stage.long(h) : P.settings.wipeLen);
-  const put = (test, f) => { remember(); P.highlights = P.highlights.map((x) => (test(x) ? Object.assign({}, x, f(x)) : x)); changed(); };
+  const newLength = () => (ofLines() ? P.settings.slideDur : P.settings.wipeLen);
+  const lengthOf = (h) => (Stage.timed(h) || h.animDuration ? Stage.long(h) : newLength());
+  const put = (test, f) => { undoPoint(); setItems(items().map((x) => (test(x) ? Object.assign({}, x, f(x)) : x))); changed(); };
   const noTime = (x) => { const n = Object.assign({}, x); delete n.startTime; delete n.animDuration; return n; };
   // The length stays when the start moves, so the end moves along.
   function setStart(t) {
@@ -977,12 +1176,12 @@
     if (h) put((x) => x === h, () => ({ animDuration: round(Math.min(60, Math.max(0.05, v))) }));
   }
   function lengthForAll(v) {
-    P.settings.wipeLen = v; // also for the ones that get their time later
-    remember();
-    P.highlights = P.highlights.map((x) => Object.assign({}, x, { animDuration: v }));
-    if (mode === "advanced") P.highlights = Timing.untangle(P.highlights);
+    undoPoint();
+    if (ofLines()) P.settings.slideDur = v; else P.settings.wipeLen = v; // also for the ones that get their time later
+    setItems(items().map((x) => Object.assign({}, x, { animDuration: v })));
+    if (mode === "advanced") setItems(Timing.untangle(items()));
     changed();
-    toast("Every highlight now takes " + v.toFixed(2) + " s" + (mode === "advanced" && P.highlights.some((h) => Stage.timed(h) && h.animDuration < v - 0.002) ? ", or less where the next one is close" : ""));
+    toast("Every " + noun(1) + " now takes " + v.toFixed(2) + " s" + (mode === "advanced" && items().some((h) => Stage.timed(h) && h.animDuration < v - 0.002) ? ", or less where the next one is close" : ""));
   }
   function listen(h) { loose(); Player.pause(); Player.seek(h.startTime - 1); Player.play(); }
   $("t-list").addEventListener("click", (e) => {
@@ -995,7 +1194,7 @@
     else if (b.dataset.a === "all") lengthForAll(lengthOf(h));
     else if (b.dataset.a === "play") listen(h);
     else if (b.dataset.a === "next") goNext();
-    else if (b.dataset.a === "clear") { remember(); P.highlights = P.highlights.map((x) => (x === h ? noTime(x) : x)); changed(); }
+    else if (b.dataset.a === "clear") { undoPoint(); setItems(items().map((x) => (x === h ? noTime(x) : x))); changed(); }
   });
   function typedTime(txt, start) { // what was typed as a start or a length. null: it is not a time
     const t = start ? parse(txt) : parseFloat(txt.replace(",", "."));
@@ -1022,7 +1221,8 @@
 
   // ---- the next highlight: the Place button, tapped or held while the song plays ----
   let aim = null, lastAt = -1; // chosen by hand with the arrows; or the first one after the one that was placed last
-  const waiting = () => order().filter((h) => !Stage.timed(h));
+  // the first line is there from the start, so it does not have to get a time
+  const waiting = () => { const l = order(); return l.filter((h, i) => !Stage.timed(h) && (i || !h.unit || h.id === aim || !l.some(Stage.timed))); };
   function nextUp() {
     if (!P) return null;
     const l = waiting();
@@ -1030,6 +1230,7 @@
   }
   // the line of a highlight with the highlight in its color
   function inLine(h) {
+    if (h.unit) return "<b>" + esc(word(h)) + "</b>";
     const a = P.lyrics.lastIndexOf("\n", h.startIdx - 1) + 1, b = P.lyrics.indexOf("\n", h.endIdx), end = b < 0 ? P.lyrics.length : b;
     let from = a;
     if (h.startIdx - a > 16) { from = P.lyrics.indexOf(" ", h.startIdx - 16) + 1; if (from <= a || from > h.startIdx) from = h.startIdx; }
@@ -1037,9 +1238,9 @@
     return (from > a ? "… " : "") + esc(P.lyrics.slice(from, h.startIdx)) + `<b style="${c}">${esc(word(h))}</b>` + esc(P.lyrics.slice(h.endIdx, end));
   }
   function nextUI() {
-    const h = nextUp(), l = waiting(), n = P.highlights.length;
-    $("n-count").textContent = h ? "Next, " + (n - l.length) + " of " + n + " done" : "All " + n + " highlights have a time";
-    $("n-line").innerHTML = h ? inLine(h) : "Tap a " + (mode === "advanced" ? "block" : "word") + " to change it.";
+    const h = nextUp(), l = waiting(), n = items().length;
+    $("n-count").textContent = h ? "Next, " + (n - l.length) + " of " + n + " done" : n === 1 ? "The " + noun(1) + " has a time" : "All " + n + " " + noun() + " have a time";
+    $("n-line").innerHTML = h ? inLine(h) : "Tap a " + (mode === "advanced" ? "block" : ofLines() ? noun(1) : "word") + " to change it.";
     $("n-prev").disabled = $("n-next").disabled = l.length < 2;
     $("n-pad").disabled = !h;
     $("t-next").classList.toggle("done", !h);
@@ -1049,7 +1250,7 @@
   function padUI() {
     const t = Player.playing ? "Tap when you hear it" : "Place at " + fmt(Player.time);
     if ($("n-pad").textContent !== t) $("n-pad").textContent = t;
-    const hint = Player.playing ? "Hold it for as long as the word lasts." + keys : mode === "advanced" ? "Or tap the top row where it should go." : "Press play and tap along, one tap for each highlight." + keys;
+    const hint = Player.playing ? (ofLines() ? "One tap when each " + noun(1) + " begins. Hold it and it comes in slower." : "Hold it for as long as the word lasts.") + keys : mode === "advanced" ? "Or tap the top row where it should go." : "Press play and tap along, one tap for each " + noun(1) + "." + keys;
     if ($("n-hint").textContent !== hint) $("n-hint").textContent = hint;
   }
   const skipTo = (d) => { const l = waiting(), i = l.indexOf(nextUp()); if (i < 0) return; aim = l[(i + d + l.length) % l.length].id; timingUI(); if (!Player.playing) { lookAt(nextUp()); paint(); } const s = $("t-list").querySelector(".soon"); if (s && mode === "simple") s.scrollIntoView({ block: "nearest" }); };
@@ -1058,17 +1259,17 @@
 
   // Gives the next highlight a place. tapped: along with the song, so the one before makes room. -> its id
   function place(t, tapped) {
-    const h = nextUp(), len = P.settings.wipeLen;
-    if (!h) { toast("All highlights have a time already."); return null; }
-    let list = P.highlights, f = Timing.fit(list, t, len, Player.from, Player.to);
+    const h = nextUp(), len = newLength();
+    if (!h) { toast("All " + noun() + " have a time already."); return null; }
+    let list = items(), f = Timing.fit(list, t, len, Player.from, Player.to);
     if (!f && tapped) {
       const k = Timing.blocks(list).filter((q) => q.a <= t && q.b > t).pop();
       if (k && t - k.a >= Timing.MIN) { list = list.map((x) => (x === k.h ? Object.assign({}, x, { animDuration: round(t - k.a) }) : x)); f = Timing.fit(list, t, len, Player.from, Player.to); }
       else if (k) f = Timing.fit(list, k.b, len, Player.from, Player.to);
     }
     if (!f) { toast("There is no room here. Move the line to a free place, or make a block shorter."); return null; }
-    remember();
-    P.highlights = list.map((x) => (x.id === h.id ? Object.assign({}, x, { startTime: f.start, animDuration: f.len }) : x));
+    undoPoint();
+    setItems(list.map((x) => (x.id === h.id ? Object.assign({}, x, { startTime: f.start, animDuration: f.len }) : x)));
     lastAt = h.startIdx; aim = null;
     sel = mode === "advanced" && !Player.playing ? h.id : null;
     changed();
@@ -1087,11 +1288,11 @@
   }
   function grow() { // called with every picture while the song plays
     if (!hold || performance.now() - hold.at < 240) return;
-    const h = P.highlights.find((x) => x.id === hold.id);
+    const h = items().find((x) => x.id === hold.id);
     if (!h || Player.heard < h.startTime) return;
-    const len = round(Math.min(Timing.limits(P.highlights, h, Player.from, Player.to).hi, Math.max(h.startTime + Timing.MIN, Player.heard)) - h.startTime);
+    const len = round(Math.min(Timing.limits(items(), h, Player.from, Player.to).hi, Math.max(h.startTime + Timing.MIN, Player.heard)) - h.startTime);
     hold.grew = true;
-    P.highlights = P.highlights.map((x) => (x === h ? Object.assign({}, x, { animDuration: len }) : x));
+    setItems(items().map((x) => (x === h ? Object.assign({}, x, { animDuration: len }) : x)));
   }
   function padUp() {
     if (!hold) return;
@@ -1099,7 +1300,7 @@
     hold = null;
     $("n-pad").classList.remove("held");
     if (q.grew) { changed(); return; }
-    const h = P && P.highlights.find((x) => x.id === q.id);
+    const h = P && items().find((x) => x.id === q.id);
     if (h && !q.playing && !Player.playing && adv()) Timeline.glide(Math.min(Player.to, h.startTime + Stage.long(h))); // so the next one can follow at once
   }
   $("n-pad").addEventListener("pointerdown", (e) => { if (e.button > 0) return; e.preventDefault(); try { $("n-pad").setPointerCapture(e.pointerId); } catch (err) { /* old browser */ } padDown(); });
@@ -1112,6 +1313,7 @@
     const h = mode === "advanced" ? chosen() : null, on = h && Stage.timed(h);
     $("t-sel").hidden = !on;
     if (!on) return;
+    $("b-fx").parentNode.hidden = !!h.unit;
     $("b-dot").className = h.type; $("b-dot").style.setProperty("--c", h.color);
     $("b-word").textContent = word(h);
     $("b-fx").innerHTML = fxOptions(h);
@@ -1125,12 +1327,12 @@
   function setBlock(start, len) {
     const h = chosen();
     if (!h) return;
-    const s = Timing.move(P.highlights.map((x) => (x === h ? Object.assign({}, x, { animDuration: len }) : x)), Object.assign({}, h, { animDuration: len }), start, Player.from, Player.to);
+    const s = Timing.move(items().map((x) => (x === h ? Object.assign({}, x, { animDuration: len }) : x)), Object.assign({}, h, { animDuration: len }), start, Player.from, Player.to);
     if (s === null) { toast("There is no room for that."); blockUI(); return; }
     put((x) => x === h, () => ({ startTime: s, animDuration: round(len) }));
   }
   function setEnds(a, b) { // the ends of the chosen block, without touching the others
-    const h = chosen(), l = Timing.limits(P.highlights, h, Player.from, Player.to), s = Math.max(l.lo, a), e = Math.min(l.hi, b);
+    const h = chosen(), l = Timing.limits(items(), h, Player.from, Player.to), s = Math.max(l.lo, a), e = Math.min(l.hi, b);
     if (e - s < Timing.MIN - 0.001) { toast("There is no room for that."); blockUI(); return; }
     put((x) => x === h, () => ({ startTime: round(s), animDuration: round(e - s) }));
   }
@@ -1140,12 +1342,12 @@
     const s = b.dataset.s, len = Stage.long(h), end = h.startTime + len, t = Player.time;
     if (s === "play") listen(h);
     else if (s === "close") select(null);
-    else if (s === "clear") { remember(); P.highlights = P.highlights.map((x) => (x === h ? noTime(x) : x)); aim = h.id; sel = null; changed(); }
+    else if (s === "clear") { undoPoint(); setItems(items().map((x) => (x === h ? noTime(x) : x))); aim = h.id; sel = null; changed(); }
     else if (s === "start") setBlock(h.startTime + +b.dataset.n, len);
     else if (s === "len") setEnds(h.startTime, end + +b.dataset.n);
-    else if (s === "here") { if (t < end - Timing.MIN && t >= Timing.limits(P.highlights, h, Player.from, Player.to).lo - 0.002) setEnds(t, end); else setBlock(t, len); }
+    else if (s === "here") { if (t < end - Timing.MIN && t >= Timing.limits(items(), h, Player.from, Player.to).lo - 0.002) setEnds(t, end); else setBlock(t, len); }
     else if (s === "end") { if (t <= h.startTime + Timing.MIN) { toast("Move the line to the right of its start first."); return; } setEnds(h.startTime, t); }
-    else if (s === "fill") { const n = Timing.blocks(P.highlights, h.id).find((q) => q.a >= end - 0.003); if (!n) { toast("There is no highlight after this one yet."); return; } setEnds(h.startTime, n.a); }
+    else if (s === "fill") { const n = Timing.blocks(items(), h.id).find((q) => q.a >= end - 0.003); if (!n) { toast("There is no " + noun(1) + " after this one yet."); return; } setEnds(h.startTime, n.a); }
     else if (s === "all") lengthForAll(round(len));
   });
   $("b-start").addEventListener("change", () => { const t = typedTime($("b-start").value.trim(), true), h = chosen(); $("b-start").blur(); if (t === null || !h) blockUI(); else setBlock(t, Stage.long(h)); });
@@ -1154,19 +1356,19 @@
 
   // ---- the timeline ----
   Timeline.setup($("tl"), {
-    list: () => (P ? P.highlights : []),
-    blocks: () => (P ? Timing.blocks(P.highlights) : []),
+    list: () => (P ? items() : []),
+    blocks: () => (P ? Timing.blocks(items()) : []),
     selected: () => sel,
     next: nextUp,
-    length: () => P.settings.wipeLen,
+    length: newLength,
     holding: () => !!hold,
     word,
-    marks: () => { const M = P && plan(); return M ? M.units.filter((u) => u.time !== null).map((u) => u.time) : P ? P.points.map((k) => k.time) : []; },
+    marks: () => { if (P && ofLines()) return noTimes() ? [] : P.highlights.filter(Stage.timed).map((h) => h.startTime); const M = P && plan(); return M ? M.units.filter((u) => u.time !== null).map((u) => u.time) : P ? P.points.map((k) => k.time) : []; },
     select: (id) => select(id),
-    place(t) { if (nextUp()) place(t, false); else { toast("All highlights have a time already."); sel = null; timingUI(); } },
+    place(t) { if (nextUp()) place(t, false); else { toast("All " + noun() + " have a time already."); sel = null; timingUI(); } },
     change(id, start, len, fresh) {
-      if (fresh) remember();
-      P.highlights = P.highlights.map((x) => (x.id === id ? Object.assign({}, x, { startTime: start, animDuration: len }) : x));
+      if (fresh) undoPoint();
+      setItems(items().map((x) => (x.id === id ? Object.assign({}, x, { startTime: start, animDuration: len }) : x)));
       const h = chosen();
       if (h) blockNums(h);
       paint();
@@ -1175,7 +1377,7 @@
   });
   $("tl-in").addEventListener("click", () => Timeline.zoom(1.5));
   $("tl-out").addEventListener("click", () => Timeline.zoom(1 / 1.5));
-  $("t-fix").querySelector("button").addEventListener("click", () => { remember(); P.highlights = Timing.untangle(P.highlights); changed(); toast("Every highlight now ends before the next one starts"); });
+  $("t-fix").querySelector("button").addEventListener("click", () => { undoPoint(); setItems(Timing.untangle(items())); changed(); toast("Every " + noun(1) + " now ends before the next one starts"); });
   // where the timeline is: in Timing, or on wide screens under the picture, where there is more room for it
   const roomy = window.matchMedia("(min-width: 900px), (min-width: 600px) and (orientation: landscape)");
   function settle() {
@@ -1191,26 +1393,33 @@
   function tour() {
     Popups.open(`<h2>The timeline</h2><ul class="tour"><li><b>Drag it</b> to move through the song. You hear where you are.</li><li><b>Tap the top row</b> to put the next highlight there. Or press play and tap the big button along with the song.</li><li><b>Pull the ends</b> of a block to make it shorter or longer. Drag the middle to move it. Tap another block to choose it.</li><li>A block is as long as the animation of its highlight. Pinch with two fingers to zoom.</li></ul><div class="acts"><button type="button" class="btn main" data-close>Got it</button></div>`);
   }
+  // ---- highlights or lines, and highlights that need no time ----
+  function setWhat(v) { if (hold) padUp(); what = v; sel = aim = null; lastAt = -1; loose(); timingUI(); undoUI(); redraw(); }
+  $("t-what").addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (b && b.dataset.v !== what) setWhat(b.dataset.v); });
+  function setStill(on) { P.allStart = on; sel = null; save(); timingUI(); redraw(); }
+  $("t-zero").addEventListener("change", () => { setStill($("t-zero").checked); toast(P.allStart ? (P.settings.motion === "lines" ? "Every highlight comes in with its line" : "Every highlight is there from the start") : P.highlights.some(Stage.timed) ? "Your own times are back" : "Now give every highlight its time"); });
+  $("t-note").addEventListener("click", (e) => { if (e.target.closest("#t-with")) setStill(true); });
+
   const SPEEDS = [1, 0.75, 0.5];
   $("t-speed").addEventListener("click", () => { Player.speed(SPEEDS[(SPEEDS.indexOf(Player.rate) + 1) % SPEEDS.length]); $("t-speed").textContent = Player.rate + "×"; toast(Player.rate === 1 ? "Normal speed" : "Slower, only while you set the times"); });
   $("t-anim").addEventListener("click", () => { const on = $("t-strip").hidden; $("t-strip").hidden = !on; $("t-anim").setAttribute("aria-expanded", on); $("t-anim").classList.toggle("main", on); if (on) { const b = $("t-anims").querySelector(".on"); if (b) $("t-anims").scrollLeft = b.offsetLeft - 60; } });
   $("t-more").addEventListener("click", () => { setTab("style"); openGroup("anim"); });
   qa("[data-all]").forEach((b) => b.addEventListener("click", () => {
-    const d = +b.dataset.all, l = Timing.blocks(P.highlights);
+    const d = +b.dataset.all, l = Timing.blocks(items());
     if (!l.length) return;
-    if (l[0].a + d < Player.from - 0.001) { toast("The first highlight is at the start already."); return; }
-    const going = moved && moved.list === P.highlights, total = (going ? moved.by : 0) + d; // several taps are one step back
-    if (!going) remember();
-    P.highlights = P.highlights.map((x) => (Stage.timed(x) ? Object.assign({}, x, { startTime: round(Math.max(0, x.startTime + d)) }) : x));
+    if (l[0].a + d < Player.from - 0.001) { toast("The first " + noun(1) + " is at the start already."); return; }
+    const going = moved && moved.list === items(), total = (going ? moved.by : 0) + d; // several taps are one step back
+    if (!going) undoPoint();
+    setItems(items().map((x) => (Stage.timed(x) ? Object.assign({}, x, { startTime: round(Math.max(0, x.startTime + d)) }) : x)));
     changed();
-    moved = { list: P.highlights, by: total };
+    moved = { list: items(), by: total };
     $("t-moved").textContent = (total > 0 ? "+" : total < 0 ? "−" : "") + Math.abs(total).toFixed(2) + " s";
   }));
   let moved = null; // how far all times were moved by the buttons, as long as nothing else changed
   $("t-clear").addEventListener("click", async () => {
-    if (!(await Popups.ask("Clear all times?", "The highlights stay, only their times are removed. Undo brings them back.", "Clear times", true)) || !P) return;
-    remember();
-    P.highlights = P.highlights.map(noTime);
+    if (!(await Popups.ask("Clear all times?", "The " + noun() + " stay, only their times are removed. Undo brings them back.", "Clear times", true)) || !P) return;
+    undoPoint();
+    setItems(items().map(noTime));
     sel = aim = null; lastAt = -1;
     changed();
   });
@@ -1249,8 +1458,8 @@
   $("anims").innerHTML = $("t-anims").innerHTML = Anims.LIST.map(([v, n]) => `<button type="button" data-v="${v}"><canvas width="132" height="74"></canvas>${n}</button>`).join("");
   $("a-ease").innerHTML = Anims.EASES.map(([v, n]) => `<button type="button" data-v="${v}">${n}</button>`).join("");
   $("w-fx").innerHTML = Anims.WORDS.map(([v, n]) => `<button type="button" data-v="${v}">${n}</button>`).join("");
-  $("modes").innerHTML = Motion.MODES.map(([v, n]) => `<button type="button" data-v="${v}"><canvas width="160" height="90"></canvas>${n}</button>`).join("");
-  $("s-trans").innerHTML = Motion.TRANS.map(([v, n]) => `<option value="${v}">${n}</option>`).join("");
+  $("modes").innerHTML = Motion.MODES.map(([v, n, what]) => `<button type="button" data-v="${v}"><canvas width="160" height="90"></canvas><b>${n}</b><small>${what}</small></button>`).join("");
+  $("s-trans").innerHTML = Motion.TRANS.map(([v, n]) => `<button type="button" data-v="${v}"><canvas width="132" height="74"></canvas>${n}</button>`).join("");
   $("b-colors").innerHTML = swatches(Back.COLORS, "b-own");
   const samples = () => {
     qa("#looks [data-v]").forEach((b) => StyleKit.sampleHighlight(b.firstChild, b.dataset.v));
@@ -1276,12 +1485,17 @@
     Back.draw($("back-now").getContext("2d"), 76, 76, b, P.id, 0);
     // movement
     pickOn("#modes", mode);
-    $("mode-hint").textContent = Motion.MODES.find((m) => m[0] === mode)[2];
-    $("ease-row").hidden = mode !== "scroll"; $("s-ease").checked = s.ease;
-    $("slide-set").hidden = $("split-set").hidden = !slides;
-    $("dur-row").hidden = mode === "scroll"; $("dim-row").hidden = mode === "scroll" || mode === "slides";
-    $("s-lines").value = s.slideLines; $("v-lines").textContent = s.slideLines;
-    $("s-trans").value = s.slideTrans;
+    $("scroll-set").hidden = mode !== "scroll"; $("s-ease").checked = s.ease;
+    $("slide-set").hidden = mode === "scroll"; $("stp-lines").hidden = $("s-trans").hidden = !slides;
+    $("dim-row").hidden = mode === "slides";
+    $("v-lines").textContent = P.cuts ? "By hand" : s.slideLines + (s.slideLines === 1 ? " line" : " lines");
+    $("lines-less").disabled = s.slideLines <= 1; $("lines-more").disabled = s.slideLines >= 12;
+    pickOn("#s-trans", s.slideTrans);
+    const M = plan(), each = mode === "slides" ? "slide" : "line", all = M ? M.units.length : 0, set = M ? M.units.filter((u) => u.t !== null).length : 0;
+    $("change-name").textContent = mode === "focus" ? "Going to the next line" : "How the next slide comes";
+    $("when-name").textContent = "When each " + each + " comes";
+    $("when-text").textContent = !all ? "Add the lyrics first." : set === all ? "All of them have a time. You can change them in Timing." : set + " of " + all + " " + each + "s have a time. The others are not in the video yet.";
+    $("when-go").lastElementChild.textContent = set === all && all ? "Change the times" : "Set the times"; $("when-go").disabled = !all;
     $("s-dur").value = s.slideDur; $("v-dur").textContent = s.slideDur.toFixed(2) + " s";
     $("s-dim").value = s.lineDim; $("v-dim").textContent = s.lineDim ? s.lineDim + "%" : "off";
     if (slides) splits();
@@ -1409,12 +1623,31 @@
   const slider = (id, f) => $(id).addEventListener("input", () => f(+$(id).value));
   const choose = (id, f) => $(id).addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (b) f(b.dataset.v); });
 
-  choose("modes", (v) => { loose(); style({ motion: v }); toolHint(); });
+  // The change to the next slide or line is shown in the picture right after something about it was chosen.
+  let swapped = 0, swapI = 0;
+  function swap() { const M = plan(); if (!M || Player.playing) return; swapI = unitNow(M); swapped = performance.now(); paint(); }
+  function swapNow() { // -> { i, sec } while that goes on
+    const M = swapped && tab === "style" && !Player.playing ? plan() : null, sec = (performance.now() - swapped) / 1000;
+    if (M && sec < Motion.demoLong(M, Math.min(swapI, M.units.length - 1), P.settings)) return { i: Math.min(swapI, M.units.length - 1), sec };
+    swapped = 0;
+    return null;
+  }
+  choose("modes", (v) => { loose(); what = null; style({ motion: v }); toolHint(); swap(); });
   $("s-ease").addEventListener("change", () => style({ ease: $("s-ease").checked }));
-  slider("s-lines", (v) => { P.cuts = null; page = null; style({ slideLines: v }); });
-  $("s-trans").addEventListener("change", () => style({ slideTrans: $("s-trans").value }));
-  slider("s-dur", (v) => style({ slideDur: v }));
+  const perSlide = (d) => { P.cuts = null; page = null; style({ slideLines: Math.min(12, Math.max(1, P.settings.slideLines + d)) }); };
+  $("lines-less").addEventListener("click", () => perSlide(-1));
+  $("lines-more").addEventListener("click", () => perSlide(1));
+  choose("s-trans", (v) => { style({ slideTrans: v }); swap(); });
+  let pulling = false;
+  slider("s-dur", (v) => { // for all of them, also the ones that have a time. None goes on into the next one
+    if (!pulling) { pulling = true; kfRemember(); }
+    P.cues = P.cues.map((c, i, l) => Object.assign({}, c, { len: round(Math.max(0.05, Math.min(v, i + 1 < l.length ? l[i + 1].time - c.time : v))) }));
+    style({ slideDur: v });
+  });
+  $("s-dur").addEventListener("change", () => { pulling = false; swap(); });
   slider("s-dim", (v) => style({ lineDim: v }));
+  $("s-dim").addEventListener("change", swap);
+  $("when-go").addEventListener("click", () => timeLines());
   slider("s-size", (v) => style({ [sizeKey()[0]]: v }));
   slider("s-margin", (v) => style({ [sizeKey()[1]]: v }));
   slider("s-gap", (v) => style({ lineHeight: v }));
@@ -1468,15 +1701,20 @@
   });
 
   // ---- which lines are on which slide ----
-  let splitSig = "";
+  let splitSig = "", splitOpen = false;
+  $("split-open").addEventListener("click", () => { splitOpen = !splitOpen; splits(); });
   function splits() {
     const M = plan(), sig = M ? JSON.stringify([P.id, !!P.cuts, M.slides.map((x) => x.lines.map((l) => [l.start, l.text]))]) : "";
-    $("split-count").textContent = M ? M.slides.length + (M.slides.length === 1 ? " slide" : " slides") : "No lyrics yet";
+    $("split-count").textContent = M ? "makes " + M.slides.length + (M.slides.length === 1 ? " slide" : " slides") : "No lyrics yet";
     $("split-auto").hidden = !P.cuts;
+    $("split-set").hidden = !splitOpen || !M;
+    $("split-open").hidden = !M;
+    $("split-open").textContent = splitOpen ? "Close the slides" : "See the slides, or split them yourself";
+    $("split-open").setAttribute("aria-expanded", splitOpen);
     if (sig === splitSig) return;
     splitSig = sig;
-    $("splits").innerHTML = !M ? "" : M.slides.map((x, n) => `<div class="split"><div class="split-head"><button type="button" data-see="${x.lines[0].start}">Slide ${n + 1}</button>${x.k < 0.995 ? "<small>Too tall, shown smaller</small>" : ""}${n ? `<button type="button" class="link" data-join="${x.lines[0].start}">Join</button>` : ""}</div>` +
-      x.lines.map((l, j) => (j ? `<button type="button" class="cut-here" data-cut="${l.start}" aria-label="New slide from: ${esc(l.text)}"><span>Split</span></button>` : "") + `<p>${esc(l.text)}</p>`).join("") + "</div>").join("");
+    $("splits").innerHTML = !M ? "" : M.slides.map((x, n) => (n ? `<button type="button" class="join" data-join="${x.lines[0].start}">Join slide ${n} and ${n + 1}</button>` : "") + `<div class="split"><button type="button" class="split-head" data-see="${x.lines[0].start}"><b>Slide ${n + 1}</b>${x.k < 0.995 ? "<small>Too tall, shown smaller</small>" : ""}</button>` +
+      x.lines.map((l, j) => (j ? `<button type="button" class="cut-here" data-cut="${l.start}" aria-label="New slide from: ${esc(l.text)}"><span>${ICON.scissors}New slide from here</span></button>` : "") + `<p>${esc(l.text)}</p>`).join("") + "</div>").join("");
   }
   $("splits").addEventListener("click", (e) => {
     const b = e.target.closest("button"), M = plan();
@@ -1495,7 +1733,7 @@
   setInterval(() => {
     if (!P || document.hidden || (tab !== "style" && tab !== "timing") || (calm && seen > 2)) return;
     const now = calm ? 1.2 : performance.now() / 1000;
-    if (tab === "style" && $("modes").offsetParent) { seen++; qa("#modes [data-v]").forEach((b) => Motion.sample(b.firstChild, b.dataset.v, now)); }
+    if (tab === "style" && $("modes").offsetParent) { seen++; qa("#modes [data-v]").forEach((b) => Motion.sample(b.firstChild, b.dataset.v, now)); if (!$("s-trans").hidden) qa("#s-trans [data-v]").forEach((b) => Motion.sampleChange(b.firstChild, b.dataset.v, now)); }
     if (tab === "style") StyleKit.sampleAnim($("anim-now"), P.settings.anim, now);
     const box = $(tab === "style" ? "anims" : "t-anims");
     if (!box.offsetParent) return;
@@ -1675,7 +1913,7 @@
     $("ready").innerHTML =
       (P.lyrics.trim() ? row("ok", "Lyrics added") : row("no", "No lyrics yet", "lyrics", "Add")) +
       (Player.file ? row("ok", "Song: " + esc(Player.file.name)) : row("ok", "No song, so the video has no sound", "song", "Add")) +
-      (!n ? row("warn", "No highlights yet", "highlight", "Add") : t === n ? row("ok", n === 1 ? "The highlight has a time" : "All " + n + " highlights have a time") : row("warn", n - t + " of " + n + " highlights have no time and will not show", "timing", "Set")) +
+      (!n ? row("warn", "No highlights yet", "highlight", "Add") : Stage.still(P) ? row("ok", P.settings.motion === "lines" ? "The highlights come in with their line" : "All highlights are there from the start") : t === n ? row("ok", n === 1 ? "The highlight has a time" : "All " + n + " highlights have a time") : row("warn", n - t + " of " + n + " highlights have no time and will not show", "timing", "Set")) +
       (!M || !q.length ? (M ? row("ok", "All " + what + " have a time") : "") : row("warn", q.length + " of " + M.units.length + " " + what + " have no time" + (M.mode === "focus" ? ", so the page skips them" : " and will not show"), "cue", "Set"));
     pickOn("#sizes", ex.resolution);
     qa("#sizes [data-v]").forEach((b) => { const d = Exporter.size(b.dataset.v, P.format); b.lastElementChild.textContent = d.width + " × " + d.height; });
@@ -1694,9 +1932,10 @@
     if (!b) return;
     const w = b.dataset.go;
     if (w === "song") return pickSong();
-    if (w === "cue") { Player.pause(); loose(); page = quiet()[0].i; redraw(); toast("Play the song and tap “" + unitName(page) + " starts here” at the right moment."); return; }
+    if (w === "cue") { Player.pause(); return timeLines(quiet()[0]); }
     if (w === "timing") {
-      const h = order().find((x) => !Stage.timed(x));
+      const h = sorted(P.highlights).find((x) => !Stage.timed(x));
+      what = "highlights";
       setTab("timing");
       if (h) select(h.id);
       return;
@@ -1724,7 +1963,7 @@
   $("export").addEventListener("click", async () => {
     if (Exporter.busy) return;
     const n = P.highlights.length, t = P.highlights.filter(Stage.timed).length;
-    if (n && !t && !(await Popups.ask("No highlight has a time", "The video would show only the lyrics. Set the times in Timing first, or export it anyway.", "Export anyway"))) return;
+    if (n && !t && !Stage.still(P) && !(await Popups.ask("No highlight has a time", "The video would show only the lyrics. Set the times in Timing first, or export it anyway.", "Export anyway"))) return;
     Player.pause();
     flush();
     // the video is made from a copy, so nothing can change half-way
@@ -1770,7 +2009,7 @@
     tab = t;
     qa("[data-tab]").forEach((b) => { const on = b.dataset.tab === t; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); });
     qa("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== t; if (!p.hidden) p.scrollTop = 0; });
-    if (t === "highlight") { toolHint(); usedUI(); }
+    if (t === "highlight") { toolHint(); usedUI(); sylUI(); if (kept("ihh_syllables") === "1" && !split) setSplit(true, false); }
     if (t === "timing") timingUI(); else { settle(); hold = null; if (Player.rate !== 1) Player.speed(1); }
     if (t === "highlight" || t === "lyrics") copyUI();
     if (t === "style") fillStyle();
